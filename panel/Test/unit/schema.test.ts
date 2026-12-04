@@ -5,6 +5,7 @@ import {
   inviteSchema,
   loginSchema,
   MAX_SCALE,
+  normalizeRepoUrl,
   runnerConfigSchema,
   tenantCreateSchema,
   tenantPatchSchema,
@@ -44,7 +45,13 @@ describe("runnerConfigSchema", () => {
   test("valida o formato da URL do repositório", () => {
     for (const repoUrl of ["github.com/acme/app", "http://github.com/acme/app", "https://github.com/acme", "https://github.com/a/b/c"])
       expect(issues(runnerConfigSchema.safeParse({ ...repoRunner, repoUrl })).repoUrl).toContain("https://github.com/dono/repo");
-    expect(runnerConfigSchema.safeParse({ ...repoRunner, repoUrl: "https://github.com/acme/app/" }).success).toBe(true);
+  });
+
+  test("normaliza a URL do repositório: tira '/' e '.git' do fim (senão o GitHub responde 404 no registro)", () => {
+    for (const repoUrl of ["https://github.com/acme/app/", "https://github.com/acme/app.git", "https://github.com/acme/app.GIT", "  https://github.com/acme/app//  "])
+      expect(runnerConfigSchema.parse({ ...repoRunner, repoUrl }).repoUrl).toBe("https://github.com/acme/app");
+    expect(normalizeRepoUrl("https://github.com/acme/app.git/")).toBe("https://github.com/acme/app");
+    expect(normalizeRepoUrl("https://github.com/acme/app")).toBe("https://github.com/acme/app");
   });
 
   test("valida o nome do runner", () => {

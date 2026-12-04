@@ -169,7 +169,7 @@ describe.skipIf(!hasDb)("admin da plataforma: runners de todos os tenants e lega
     test("se o Docker falhar ao subir os novos, os antigos voltam a rodar", async () => {
       fakeDocker.failNext("POST", /^\/containers\/create$/, 500, "falha ao criar");
       const r = await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "velho" }, body: { tenantId: acme.id } });
-      expect(r.status).toBe(502);
+      expect(r.status).toBe(503);
       expect(oldIds.every((id) => fakeDocker.containers.get(id)?.State === "running")).toBe(true);
       expect((await db()`select 1 from runners where name = 'velho'`).length).toBe(0);
     });

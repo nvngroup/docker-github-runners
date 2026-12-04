@@ -27,7 +27,7 @@ describe.skipIf(!hasDb)("autenticação e sessão", () => {
   describe("primeiro boot (bootstrap)", () => {
     test("cria o admin da plataforma a partir de ADMIN_EMAIL/ADMIN_PASSWORD", async () => {
       const rows = await db()`select email, role, tenant_id from users`;
-      expect(rows).toEqual([{ email: ADMIN.email, role: "platform_admin", tenant_id: null }]);
+      expect([...rows]).toEqual([{ email: ADMIN.email, role: "platform_admin", tenant_id: null }]);
     });
 
     test("é idempotente: rodar de novo não duplica o admin nem roda migrations de novo", async () => {
