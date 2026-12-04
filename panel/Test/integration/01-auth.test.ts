@@ -57,7 +57,10 @@ describe.skipIf(!hasDb)("autenticação e sessão", () => {
 
   describe("login", () => {
     test("credenciais corretas: 200, papel e cookie httpOnly/SameSite=Strict", async () => {
-      const r = await call(loginRoute.POST, { method: "POST", body: { email: "ADMIN@test.local", password: ADMIN.password } });
+      const r = await call(loginRoute.POST, {
+        method: "POST",
+        body: { email: "ADMIN@test.local", password: ADMIN.password },
+      });
       expect(r.status).toBe(200);
       expect(r.body).toEqual({ ok: true, role: "platform_admin" });
       const cookie = r.res.headers.getSetCookie().join(";");
@@ -68,7 +71,10 @@ describe.skipIf(!hasDb)("autenticação e sessão", () => {
 
     test("senha errada e e-mail inexistente dão a mesma resposta (sem enumerar usuários)", async () => {
       const wrong = await call(loginRoute.POST, { method: "POST", body: { email: ADMIN.email, password: "errada" } });
-      const unknown = await call(loginRoute.POST, { method: "POST", body: { email: "ninguem@x.io", password: "errada" } });
+      const unknown = await call(loginRoute.POST, {
+        method: "POST",
+        body: { email: "ninguem@x.io", password: "errada" },
+      });
       expect(wrong.status).toBe(401);
       expect(unknown.status).toBe(401);
       expect(wrong.body).toEqual(unknown.body);
@@ -88,11 +94,18 @@ describe.skipIf(!hasDb)("autenticação e sessão", () => {
         const r = await call(loginRoute.POST, { method: "POST", ip, body: { email: ADMIN.email, password: `x${i}` } });
         expect(r.status).toBe(401);
       }
-      const blocked = await call(loginRoute.POST, { method: "POST", ip, body: { email: ADMIN.email, password: ADMIN.password } });
+      const blocked = await call(loginRoute.POST, {
+        method: "POST",
+        ip,
+        body: { email: ADMIN.email, password: ADMIN.password },
+      });
       expect(blocked.status).toBe(429);
       expect(blocked.body.error).toBe("Muitas tentativas. Aguarde um minuto.");
       // outro IP continua podendo entrar
-      expect((await call(loginRoute.POST, { method: "POST", body: { email: ADMIN.email, password: ADMIN.password } })).status).toBe(200);
+      expect(
+        (await call(loginRoute.POST, { method: "POST", body: { email: ADMIN.email, password: ADMIN.password } }))
+          .status,
+      ).toBe(200);
     });
 
     test("registra o login na auditoria", async () => {

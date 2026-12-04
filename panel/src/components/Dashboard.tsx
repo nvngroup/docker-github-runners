@@ -3,22 +3,74 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import { canWriteRunners } from "@/lib/permissions";
-import type { ContainerState, Role, RunnerAction, RunnerState, RunnerView } from "@/lib/schema";
+import type {
+  ContainerState,
+  InstanceView,
+  Role,
+  RunnerAction,
+  RunnerActivity,
+  RunnerState,
+  RunnerView,
+} from "@/lib/schema";
 import { LogsModal } from "./LogsModal";
 import { RunnerForm } from "./RunnerForm";
 import { ErrorBox } from "./ui";
 
-export const STATE_STYLE: Record<RunnerState | ContainerState, { label: string; dot: string }> = {
-  running: { label: "Rodando", dot: "bg-emerald-500" },
-  paused: { label: "Pausado", dot: "bg-amber-500" },
-  partial: { label: "Parcial", dot: "bg-amber-400" },
-  stopped: { label: "Parado", dot: "bg-zinc-500" },
-  restarting: { label: "Reiniciando", dot: "bg-sky-500 animate-pulse" },
-  created: { label: "Criado", dot: "bg-zinc-500" },
-  removing: { label: "Removendo", dot: "bg-red-500 animate-pulse" },
-  dead: { label: "Com erro", dot: "bg-red-500" },
-  missing: { label: "Ausente", dot: "bg-red-500" },
+type DotStyle = { label: string; dot: string };
+
+// vermelho: parado · amarelo: reiniciando/ligando · verde: idle · azul: executando job
+const RED = "bg-red-500";
+const YELLOW = "bg-yellow-400";
+const GREEN = "bg-emerald-500";
+const BLUE = "bg-blue-500";
+
+/** Estado do container no Docker. "running" sem atividade conhecida (GitHub indisponível) fica verde. */
+export const STATE_STYLE: Record<RunnerState | ContainerState, DotStyle> = {
+  running: { label: "Rodando", dot: GREEN },
+  paused: { label: "Pausado", dot: "bg-zinc-400" },
+  partial: { label: "Parcial", dot: YELLOW },
+  stopped: { label: "Parado", dot: RED },
+  restarting: { label: "Reiniciando", dot: `${YELLOW} animate-pulse` },
+  created: { label: "Criado", dot: RED },
+  removing: { label: "Removendo", dot: `${RED} animate-pulse` },
+  dead: { label: "Com erro", dot: RED },
+  missing: { label: "Ausente", dot: RED },
 };
+
+/** O que o GitHub diz da instância quando o container está rodando. */
+export const ACTIVITY_STYLE: Record<RunnerActivity, DotStyle> = {
+  starting: { label: "Ligando", dot: `${YELLOW} animate-pulse` },
+  idle: { label: "Idle", dot: GREEN },
+  busy: { label: "Executando job", dot: `${BLUE} animate-pulse` },
+};
+
+export function instanceStyle(i: InstanceView): DotStyle {
+  return i.state === "running" && i.activity ? ACTIVITY_STYLE[i.activity] : STATE_STYLE[i.state];
+}
+
+/** Ordem de destaque no indicador do grupo: o que mais interessa ver aparece primeiro. */
+const PRIORITY: DotStyle[] = [
+  ACTIVITY_STYLE.busy,
+  ACTIVITY_STYLE.starting,
+  STATE_STYLE.restarting,
+  STATE_STYLE.removing,
+  ACTIVITY_STYLE.idle,
+  STATE_STYLE.running,
+  STATE_STYLE.paused,
+  STATE_STYLE.dead,
+  STATE_STYLE.missing,
+  STATE_STYLE.stopped,
+  STATE_STYLE.created,
+];
+
+/** Indicador do runner (grupo): o estado mais relevante entre as instâncias, com a contagem se não forem todas. */
+export function runnerStyle(r: RunnerView): DotStyle {
+  const styles = r.instances.map(instanceStyle);
+  const top = PRIORITY.find((p) => styles.includes(p));
+  if (!top) return STATE_STYLE[r.state];
+  const n = styles.filter((s) => s === top).length;
+  return n < styles.length ? { ...top, label: `${top.label} (${n}/${styles.length})` } : top;
+}
 
 const SCOPE_LABEL = { repo: "Repositório", org: "Organização", ent: "Enterprise" } as const;
 
@@ -60,15 +112,50 @@ export function Dashboard({ role }: { role: Role }) {
     }
   }, []);
 
+  // Tempo real via SSE (/api/stream): o servidor envia { runners, meta } sempre que algo muda.
   useEffect(() => {
     mounted.current = true;
-    refresh();
-    const t = setInterval(refresh, 4000);
+    let es: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+
+    const connect = () => {
+      es = new EventSource("/api/stream");
+      es.addEventListener("snapshot", (e) => {
+        const d = JSON.parse((e as MessageEvent<string>).data) as { runners: RunnerView[]; meta: Meta };
+        setRunners(d.runners);
+        setMeta(d.meta);
+        setError("");
+      });
+      es.addEventListener("fail", (e) => {
+        setError((JSON.parse((e as MessageEvent<string>).data) as { error: string }).error);
+        setRunners((prev) => prev ?? []);
+      });
+      es.addEventListener("unauthorized", () => {
+        es?.close();
+        window.location.href = "/login";
+      });
+      // Queda de rede: o EventSource reconecta sozinho. CLOSED = o servidor recusou (401, 503…): decide aqui.
+      es.onerror = async () => {
+        if (es?.readyState !== EventSource.CLOSED || !mounted.current) return;
+        const me = await api("GET", "/api/auth/me");
+        if (me.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        if (!mounted.current) return;
+        setRunners((prev) => prev ?? []);
+        setError("Sem conexão com o servidor. Tentando reconectar…");
+        retry = setTimeout(connect, 5000);
+      };
+    };
+
+    connect();
     return () => {
       mounted.current = false;
-      clearInterval(t);
+      clearTimeout(retry);
+      es?.close();
     };
-  }, [refresh]);
+  }, []);
 
   async function call(name: string, run: () => Promise<{ ok: boolean; error?: string }>) {
     setBusy((b) => ({ ...b, [name]: true }));
@@ -82,7 +169,8 @@ export function Dashboard({ role }: { role: Role }) {
   const act = (r: RunnerView, action: RunnerAction) => call(r.name, () => api("POST", `${url(r)}/${action}`));
 
   const remove = (r: RunnerView) => {
-    const what = r.instances.length > 1 ? `Os ${r.instances.length} containers serão removidos.` : "O container será removido.";
+    const what =
+      r.instances.length > 1 ? `Os ${r.instances.length} containers serão removidos.` : "O container será removido.";
     if (!confirm(`Excluir o runner "${r.name}"? ${what}`)) return;
     call(r.name, () => api("DELETE", url(r)));
   };
@@ -137,7 +225,7 @@ export function Dashboard({ role }: { role: Role }) {
       ) : (
         <ul className="space-y-3">
           {runners.map((r) => {
-            const s = STATE_STYLE[r.state];
+            const s = runnerStyle(r);
             const b = busy[r.name];
             const count = (...st: ContainerState[]) => r.instances.filter((i) => st.includes(i.state)).length;
             const running = count("running", "restarting");
@@ -152,10 +240,7 @@ export function Dashboard({ role }: { role: Role }) {
                     <div className="flex items-center gap-2">
                       <span className={`h-2.5 w-2.5 rounded-full ${s.dot}`} />
                       <h2 className="truncate font-medium">{r.name}</h2>
-                      <span className="text-xs text-zinc-400">
-                        {s.label}
-                        {total > 1 && r.state === "partial" ? ` (${running}/${total} rodando)` : ""}
-                      </span>
+                      <span className="text-xs text-zinc-400">{s.label}</span>
                     </div>
                     <p className="mt-1 truncate text-sm text-zinc-400">
                       {SCOPE_LABEL[r.config.scope]} · {target(r)}
@@ -169,7 +254,10 @@ export function Dashboard({ role }: { role: Role }) {
 
                   <div className="flex flex-wrap items-center gap-2">
                     {canWrite && (
-                      <div className="flex items-center gap-1 rounded-md border border-zinc-700 px-1" title={`Instâncias (máx. ${maxScale})`}>
+                      <div
+                        className="flex items-center gap-1 rounded-md border border-zinc-700 px-1"
+                        title={`Instâncias (máx. ${maxScale})`}
+                      >
                         <button
                           className="px-2 py-1 text-sm hover:text-emerald-400 disabled:opacity-30"
                           disabled={b || total <= 1}
@@ -215,7 +303,10 @@ export function Dashboard({ role }: { role: Role }) {
                         Parar
                       </button>
                     )}
-                    <button className="btn" onClick={() => setLogsFor({ runner: r, instance: r.instances[0]?.index ?? 1 })}>
+                    <button
+                      className="btn"
+                      onClick={() => setLogsFor({ runner: r, instance: r.instances[0]?.index ?? 1 })}
+                    >
                       Logs
                     </button>
                     {canWrite && (
@@ -237,10 +328,10 @@ export function Dashboard({ role }: { role: Role }) {
                       <li key={i.index}>
                         <button
                           className="flex items-center gap-1.5 rounded-md border border-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:border-zinc-600"
-                          title={`${i.containerName} · ${STATE_STYLE[i.state].label} — ver logs`}
+                          title={`${i.containerName} · ${instanceStyle(i).label} — ver logs`}
                           onClick={() => setLogsFor({ runner: r, instance: i.index })}
                         >
-                          <span className={`h-2 w-2 rounded-full ${STATE_STYLE[i.state].dot}`} />#{i.index}
+                          <span className={`h-2 w-2 rounded-full ${instanceStyle(i).dot}`} />#{i.index}
                         </button>
                       </li>
                     ))}
@@ -249,7 +340,8 @@ export function Dashboard({ role }: { role: Role }) {
 
                 {b && (
                   <p className="mt-2 text-xs text-zinc-400">
-                    Executando… (a primeira criação baixa as imagens; parar pode levar até 30s enquanto o runner se desregistra)
+                    Executando… (a primeira criação baixa as imagens; parar pode levar até 30s enquanto o runner se
+                    desregistra)
                   </p>
                 )}
               </li>
@@ -269,7 +361,9 @@ export function Dashboard({ role }: { role: Role }) {
           }}
         />
       )}
-      {logsFor && <LogsModal runner={logsFor.runner} initialInstance={logsFor.instance} onClose={() => setLogsFor(null)} />}
+      {logsFor && (
+        <LogsModal runner={logsFor.runner} initialInstance={logsFor.instance} onClose={() => setLogsFor(null)} />
+      )}
     </div>
   );
 }

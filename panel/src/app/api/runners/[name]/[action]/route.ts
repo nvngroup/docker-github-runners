@@ -7,10 +7,7 @@ import { RUNNER_ACTIONS, type RunnerAction } from "@/lib/schema";
 
 export const dynamic = "force-dynamic";
 
-export const POST = (
-  _req: NextRequest,
-  { params }: { params: Promise<{ name: string; action: string }> },
-) =>
+export const POST = (_req: NextRequest, { params }: { params: Promise<{ name: string; action: string }> }) =>
   tenantRoute("write", async ({ user, tenantId }) => {
     const { name, action } = await params;
     if (!(RUNNER_ACTIONS as readonly string[]).includes(action))

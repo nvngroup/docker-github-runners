@@ -14,12 +14,7 @@ export class DockerError extends HttpError {}
 
 type Res = { status: number; body: Buffer };
 
-function request(
-  method: string,
-  path: string,
-  body?: unknown,
-  timeoutMs = 60_000,
-): Promise<Res> {
+function request(method: string, path: string, body?: unknown, timeoutMs = 60_000): Promise<Res> {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     const req = http.request(
@@ -27,9 +22,7 @@ function request(
         socketPath: SOCKET,
         method,
         path,
-        headers: payload
-          ? { "Content-Type": "application/json", "Content-Length": payload.length }
-          : undefined,
+        headers: payload ? { "Content-Type": "application/json", "Content-Length": payload.length } : undefined,
         timeout: timeoutMs,
       },
       (res) => {
@@ -41,12 +34,7 @@ function request(
     );
     req.on("timeout", () => req.destroy(new Error("Timeout falando com o Docker")));
     req.on("error", (err) =>
-      reject(
-        new DockerError(
-          502,
-          `Não foi possível conectar ao Docker (${SOCKET}): ${(err as Error).message}`,
-        ),
-      ),
+      reject(new DockerError(502, `Não foi possível conectar ao Docker (${SOCKET}): ${(err as Error).message}`)),
     );
     if (payload) req.write(payload);
     req.end();
@@ -136,10 +124,7 @@ export const docker = {
 
   /** Containers que têm TODOS os labels ("chave" ou "chave=valor"). */
   listByLabel: (...labels: string[]) =>
-    json<ContainerSummary[]>(
-      "GET",
-      `/containers/json?all=true&filters=${enc(JSON.stringify({ label: labels }))}`,
-    ),
+    json<ContainerSummary[]>("GET", `/containers/json?all=true&filters=${enc(JSON.stringify({ label: labels }))}`),
 
   /** Cria a rede (bridge) se ainda não existir. */
   async ensureNetwork(name: string, labels: Record<string, string>): Promise<void> {
@@ -182,12 +167,7 @@ export const docker = {
 
   async pull(image: string): Promise<void> {
     const { name, tag } = splitImage(image);
-    const res = await request(
-      "POST",
-      `/images/create?fromImage=${enc(name)}&tag=${enc(tag)}`,
-      undefined,
-      15 * 60_000,
-    );
+    const res = await request("POST", `/images/create?fromImage=${enc(name)}&tag=${enc(tag)}`, undefined, 15 * 60_000);
     if (res.status >= 400) throw toError(res);
     // O pull responde 200 mesmo quando falha; o erro vem num evento do stream.
     for (const line of res.body.toString("utf8").split("\n")) {

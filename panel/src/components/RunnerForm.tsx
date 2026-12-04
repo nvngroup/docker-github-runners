@@ -78,7 +78,11 @@ export function RunnerForm({
       extraEnv: v.extraEnv.filter((x) => x.key.trim()),
     };
 
-    const res = await api(editing ? "PUT" : "POST", editing ? `/api/runners/${encodeURIComponent(runner!.name)}` : "/api/runners", body);
+    const res = await api(
+      editing ? "PUT" : "POST",
+      editing ? `/api/runners/${encodeURIComponent(runner!.name)}` : "/api/runners",
+      body,
+    );
     if (res.ok) return onSaved();
     setError(res.error ?? "Falha");
     setFields(res.fields ?? {});
@@ -101,7 +105,14 @@ export function RunnerForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Nome" hint="Único neste tenant" error={fields.name}>
-            <input className="input" value={v.name} disabled={editing} onChange={(e) => set("name", e.target.value)} placeholder="meu-repo" required />
+            <input
+              className="input"
+              value={v.name}
+              disabled={editing}
+              onChange={(e) => set("name", e.target.value)}
+              placeholder="meu-repo"
+              required
+            />
           </Field>
           <Field label="Escopo" error={fields.scope}>
             <select className="input" value={v.scope} onChange={(e) => set("scope", e.target.value as typeof v.scope)}>
@@ -128,7 +139,12 @@ export function RunnerForm({
 
         {v.scope === "repo" && (
           <Field label="URL do repositório (REPO_URL)" error={fields.repoUrl}>
-            <input className="input" value={v.repoUrl} onChange={(e) => set("repoUrl", e.target.value)} placeholder="https://github.com/usuario/repo" />
+            <input
+              className="input"
+              value={v.repoUrl}
+              onChange={(e) => set("repoUrl", e.target.value)}
+              placeholder="https://github.com/usuario/repo"
+            />
           </Field>
         )}
         {v.scope === "org" && (
@@ -169,7 +185,11 @@ export function RunnerForm({
             <input className="input" value={v.runnerGroup} onChange={(e) => set("runnerGroup", e.target.value)} />
           </Field>
           <Field label="Política de restart" error={fields.restartPolicy}>
-            <select className="input" value={v.restartPolicy} onChange={(e) => set("restartPolicy", e.target.value as typeof v.restartPolicy)}>
+            <select
+              className="input"
+              value={v.restartPolicy}
+              onChange={(e) => set("restartPolicy", e.target.value as typeof v.restartPolicy)}
+            >
               <option value="unless-stopped">unless-stopped</option>
               <option value="always">always</option>
               <option value="on-failure">on-failure</option>
@@ -193,15 +213,34 @@ export function RunnerForm({
                 className="input"
                 placeholder="CHAVE"
                 value={row.key}
-                onChange={(e) => set("extraEnv", v.extraEnv.map((r, j) => (j === i ? { ...r, key: e.target.value } : r)))}
+                onChange={(e) =>
+                  set(
+                    "extraEnv",
+                    v.extraEnv.map((r, j) => (j === i ? { ...r, key: e.target.value } : r)),
+                  )
+                }
               />
               <input
                 className="input"
                 placeholder="valor"
                 value={row.value}
-                onChange={(e) => set("extraEnv", v.extraEnv.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))}
+                onChange={(e) =>
+                  set(
+                    "extraEnv",
+                    v.extraEnv.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)),
+                  )
+                }
               />
-              <button type="button" className="btn" onClick={() => set("extraEnv", v.extraEnv.filter((_, j) => j !== i))}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  set(
+                    "extraEnv",
+                    v.extraEnv.filter((_, j) => j !== i),
+                  )
+                }
+              >
                 ✕
               </button>
             </div>
@@ -213,12 +252,18 @@ export function RunnerForm({
                 {m}
               </p>
             ))}
-          <button type="button" className="btn" onClick={() => set("extraEnv", [...v.extraEnv, { key: "", value: "" }])}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => set("extraEnv", [...v.extraEnv, { key: "", value: "" }])}
+          >
             + Adicionar variável
           </button>
         </fieldset>
 
-        {error && <p className="rounded-md border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-300">{error}</p>}
+        {error && (
+          <p className="rounded-md border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-300">{error}</p>
+        )}
 
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>

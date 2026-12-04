@@ -1,5 +1,6 @@
 import { mock } from "bun:test";
 import { fakeDocker } from "./support/fake-docker";
+import { fakeGithub } from "./support/fake-github";
 import { RedirectError } from "./support/redirect";
 
 /**
@@ -19,6 +20,9 @@ process.env.NEXT_TELEMETRY_DISABLED = "1";
 
 // o cliente Docker lê DOCKER_SOCKET ao ser importado: o servidor falso precisa estar no ar antes
 process.env.DOCKER_SOCKET = await fakeDocker.start();
+
+// status dos runners no GitHub (…/actions/runners): nunca sai para a rede
+fakeGithub.install();
 
 /* ------------------------------ mocks do Next ------------------------------ */
 

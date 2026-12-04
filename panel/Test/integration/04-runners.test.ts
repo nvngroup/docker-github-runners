@@ -1,12 +1,13 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import * as metaRoute from "@/app/api/meta/route";
-import * as runnersRoute from "@/app/api/runners/route";
-import * as runnerRoute from "@/app/api/runners/[name]/route";
 import * as runnerActionRoute from "@/app/api/runners/[name]/[action]/route";
 import * as runnerLogsRoute from "@/app/api/runners/[name]/logs/route";
+import * as runnerRoute from "@/app/api/runners/[name]/route";
+import * as runnersRoute from "@/app/api/runners/route";
 import * as teamRoute from "@/app/api/team/route";
 import { db } from "@/lib/db";
-import { fakeDocker, type FakeContainer } from "../support/fake-docker";
+import { type FakeContainer, fakeDocker } from "../support/fake-docker";
+import { fakeGithub } from "../support/fake-github";
 import {
   addMember,
   call,
@@ -14,12 +15,17 @@ import {
   DIND_IMAGE,
   hasDb,
   loginAdmin,
-  resetEnvironment,
   RUNNER_IMAGE,
+  resetEnvironment,
   type TenantFixture,
 } from "../support/http";
 
-const L = { runner: "io.runner-panel.runner", role: "io.runner-panel.role", instance: "io.runner-panel.instance", tenant: "io.runner-panel.tenant" };
+const L = {
+  runner: "io.runner-panel.runner",
+  role: "io.runner-panel.role",
+  instance: "io.runner-panel.instance",
+  tenant: "io.runner-panel.tenant",
+};
 
 const config = (over: Record<string, unknown> = {}) => ({
   name: "ci",
@@ -40,7 +46,8 @@ const runnerId = async (name: string) => (await db()`select id from runners wher
 async function containers(name: string) {
   const id = await runnerId(name);
   const all = fakeDocker.byLabel({ [L.runner]: id });
-  const pick = (role: string, i: number) => all.find((c) => c.Labels[L.role] === role && c.Labels[L.instance] === String(i));
+  const pick = (role: string, i: number) =>
+    all.find((c) => c.Labels[L.role] === role && c.Labels[L.instance] === String(i));
   return { id, all, runner: (i: number) => pick("runner", i), dind: (i: number) => pick("dind", i) };
 }
 
@@ -58,7 +65,12 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
   beforeAll(async () => {
     await resetEnvironment();
     admin = await loginAdmin();
-    acme = await createTenantWithOwner(admin, "acme", { maxRunners: 2, maxInstances: 4, instanceCpus: 1.5, instanceMemoryMb: 1024 });
+    acme = await createTenantWithOwner(admin, "acme", {
+      maxRunners: 2,
+      maxInstances: 4,
+      instanceCpus: 1.5,
+      instanceMemoryMb: 1024,
+    });
     other = await createTenantWithOwner(admin, "globex");
     operator = await addMember(admin, acme.id, "op@acme.test", "operator");
     viewer = await addMember(admin, acme.id, "vw@acme.test", "viewer");
@@ -68,7 +80,10 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
     const meta = await call(metaRoute.GET, { token: viewer });
     expect(meta.body).toMatchObject({
       maxScale: 10,
-      quota: { limits: { maxRunners: 2, maxInstances: 4, instanceCpus: 1.5, instanceMemoryMb: 1024 }, usage: { runners: 0, instances: 0 } },
+      quota: {
+        limits: { maxRunners: 2, maxInstances: 4, instanceCpus: 1.5, instanceMemoryMb: 1024 },
+        usage: { runners: 0, instances: 0 },
+      },
     });
     expect((await call(runnersRoute.GET, { token: viewer })).body).toEqual([]);
   });
@@ -110,6 +125,35 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
       ]);
     });
 
+    test("atividade de cada instância vem do GitHub (online/busy), consultado com o PAT do runner", async () => {
+      fakeGithub.reset();
+      fakeGithub.runners = [
+        { name: "ci", status: "online", busy: true },
+        { name: "ci-2", status: "online", busy: false },
+        { name: "outro-runner", status: "online", busy: true },
+      ];
+      const r = await call(runnerRoute.GET, { token: viewer, params: { name: "ci" } });
+      expect(r.body.instances.map((i: { activity: string }) => i.activity)).toEqual(["busy", "idle"]);
+      expect(fakeGithub.calls[0]).toEqual({
+        url: "https://api.github.com/repos/acme/app/actions/runners?per_page=100&page=1",
+        auth: "Bearer ghp_token_original",
+      });
+
+      // rodando, mas ainda offline / não registrado no GitHub = ligando
+      fakeGithub.reset();
+      fakeGithub.runners = [{ name: "ci", status: "offline", busy: false }];
+      const starting = await call(runnerRoute.GET, { token: viewer, params: { name: "ci" } });
+      expect(starting.body.instances.map((i: { activity: string }) => i.activity)).toEqual(["starting", "starting"]);
+
+      // GitHub indisponível (ex.: token sem permissão): sem atividade, mas a listagem continua funcionando
+      fakeGithub.reset();
+      fakeGithub.status = 401;
+      const failed = await call(runnerRoute.GET, { token: viewer, params: { name: "ci" } });
+      expect(failed.status).toBe(200);
+      expect(failed.body.instances.map((i: { activity: unknown }) => i.activity)).toEqual([null, null]);
+      fakeGithub.reset();
+    });
+
     test("o token nunca volta para o navegador e fica cifrado no banco", async () => {
       const r = await call(runnerRoute.GET, { token: operator, params: { name: "ci" } });
       expect(JSON.stringify(r.body)).not.toContain("ghp_token_original");
@@ -142,7 +186,12 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
       const d = (await containers("ci")).dind(1)!;
       expect(d.Image).toBe(DIND_IMAGE);
       expect(d.Env).toEqual(["DOCKER_TLS_CERTDIR="]);
-      expect(d.HostConfig).toMatchObject({ Privileged: true, Memory: 1024 * 1024 * 1024, NanoCpus: 1.5e9, RestartPolicy: { Name: "unless-stopped" } });
+      expect(d.HostConfig).toMatchObject({
+        Privileged: true,
+        Memory: 1024 * 1024 * 1024,
+        NanoCpus: 1.5e9,
+        RestartPolicy: { Name: "unless-stopped" },
+      });
       expect(d.HostConfig.NetworkMode).toMatch(/^gh-net-/);
     });
 
@@ -174,7 +223,11 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
     });
 
     test("quota de instâncias: mostra quantas restam", async () => {
-      const r = await call(runnersRoute.POST, { method: "POST", token: operator, body: config({ name: "org-runner", scale: 3 }) });
+      const r = await call(runnersRoute.POST, {
+        method: "POST",
+        token: operator,
+        body: config({ name: "org-runner", scale: 3 }),
+      });
       expect(r.status).toBe(422);
       expect(r.body.error).toBe("Limite de 4 instância(s) atingido neste tenant");
       expect(r.body.fields).toEqual({ scale: "Restam 2 instância(s) disponíveis" });
@@ -194,7 +247,11 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
     });
 
     test("quota de runners: 422", async () => {
-      const r = await call(runnersRoute.POST, { method: "POST", token: operator, body: config({ name: "terceiro", scale: 1 }) });
+      const r = await call(runnersRoute.POST, {
+        method: "POST",
+        token: operator,
+        body: config({ name: "terceiro", scale: 1 }),
+      });
       expect(r.status).toBe(422);
       expect(r.body.error).toBe("Limite de 2 runner(s) atingido neste tenant");
     });
@@ -215,18 +272,30 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
     });
 
     test("logs do runner (leitor pode ver), por instância e com tail", async () => {
-      const r = await call(runnerLogsRoute.GET, { token: viewer, path: "/api/runners/ci/logs?instance=2&tail=1", params: { name: "ci" } });
+      const r = await call(runnerLogsRoute.GET, {
+        token: viewer,
+        path: "/api/runners/ci/logs?instance=2&tail=1",
+        params: { name: "ci" },
+      });
       expect(r.status).toBe(200);
       expect(r.body.logs).toBe("2026-01-01T00:00:00Z Listening for Jobs\n");
 
-      const def = await call(runnerLogsRoute.GET, { token: viewer, path: "/api/runners/ci/logs", params: { name: "ci" } });
+      const def = await call(runnerLogsRoute.GET, {
+        token: viewer,
+        path: "/api/runners/ci/logs",
+        params: { name: "ci" },
+      });
       // os logs são sempre do runner (instância 1 por padrão), nunca do dind
       const c = await containers("ci");
       expect(def.body.logs).toContain(`runner ${c.runner(1)!.Name} configurado`);
     });
 
     test("logs de instância inexistente: 404", async () => {
-      const r = await call(runnerLogsRoute.GET, { token: viewer, path: "/api/runners/ci/logs?instance=9", params: { name: "ci" } });
+      const r = await call(runnerLogsRoute.GET, {
+        token: viewer,
+        path: "/api/runners/ci/logs?instance=9",
+        params: { name: "ci" },
+      });
       expect(r.status).toBe(404);
       expect(r.body.error).toBe("Instância 9 não encontrada");
     });
@@ -234,13 +303,30 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
     test("outro tenant não enxerga os runners daqui", async () => {
       expect((await call(runnersRoute.GET, { token: other.ownerToken })).body).toEqual([]);
       expect((await call(runnerRoute.GET, { token: other.ownerToken, params: { name: "ci" } })).status).toBe(404);
-      expect((await call(runnerLogsRoute.GET, { token: other.ownerToken, path: "/api/runners/ci/logs", params: { name: "ci" } })).status).toBe(404);
-      expect((await call(runnerActionRoute.POST, { method: "POST", token: other.ownerToken, params: { name: "ci", action: "stop" } })).status).toBe(404);
+      expect(
+        (
+          await call(runnerLogsRoute.GET, {
+            token: other.ownerToken,
+            path: "/api/runners/ci/logs",
+            params: { name: "ci" },
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await call(runnerActionRoute.POST, {
+            method: "POST",
+            token: other.ownerToken,
+            params: { name: "ci", action: "stop" },
+          })
+        ).status,
+      ).toBe(404);
     });
   });
 
   describe("ações (iniciar, parar, pausar, retomar, reiniciar)", () => {
-    const act = (action: string, token = operator) => call(runnerActionRoute.POST, { method: "POST", token, params: { name: "ci", action } });
+    const act = (action: string, token = operator) =>
+      call(runnerActionRoute.POST, { method: "POST", token, params: { name: "ci", action } });
 
     test("leitor não executa ações (403)", async () => {
       expect((await act("stop", viewer)).status).toBe(403);
@@ -413,7 +499,11 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
       const containersBefore = fakeDocker.containers.size;
       fakeDocker.failNext("POST", /^\/containers\/create$/, 500, "sem espaço");
 
-      const r = await call(runnersRoute.POST, { method: "POST", token: operator, body: config({ name: "falho", scale: 1 }) });
+      const r = await call(runnersRoute.POST, {
+        method: "POST",
+        token: operator,
+        body: config({ name: "falho", scale: 1 }),
+      });
       expect(r.status).toBe(503);
       expect((await db()`select 1 from runners where name = 'falho'`).length).toBe(0);
       expect(fakeDocker.networks.size).toBe(netsBefore);
@@ -424,7 +514,11 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
       fakeDocker.images.delete(RUNNER_IMAGE);
       fakeDocker.brokenImages.add(RUNNER_IMAGE);
       try {
-        const r = await call(runnersRoute.POST, { method: "POST", token: operator, body: config({ name: "sem-imagem", scale: 1 }) });
+        const r = await call(runnersRoute.POST, {
+          method: "POST",
+          token: operator,
+          body: config({ name: "sem-imagem", scale: 1 }),
+        });
         expect(r.status).toBe(503);
         expect(r.body.error).toContain("Falha ao baixar a imagem");
         expect((await db()`select 1 from runners where name = 'sem-imagem'`).length).toBe(0);
@@ -444,7 +538,9 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
 
   describe("excluir", () => {
     test("leitor não exclui (403)", async () => {
-      expect((await call(runnerRoute.DELETE, { method: "DELETE", token: viewer, params: { name: "ci" } })).status).toBe(403);
+      expect((await call(runnerRoute.DELETE, { method: "DELETE", token: viewer, params: { name: "ci" } })).status).toBe(
+        403,
+      );
     });
 
     test("operador exclui: containers, redes e volumes somem e a quota é liberada", async () => {
@@ -459,14 +555,25 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
     });
 
     test("excluir de novo: 404", async () => {
-      expect((await call(runnerRoute.DELETE, { method: "DELETE", token: operator, params: { name: "ci" } })).status).toBe(404);
+      expect(
+        (await call(runnerRoute.DELETE, { method: "DELETE", token: operator, params: { name: "ci" } })).status,
+      ).toBe(404);
     });
   });
 
   test("tudo o que foi feito aparece na atividade do tenant", async () => {
     const r = await call(teamRoute.GET, { token: acme.ownerToken });
     const actions = new Set(r.body.audit.map((a: { action: string }) => a.action));
-    for (const a of ["runner.create", "runner.update", "runner.delete", "runner.stop", "runner.start", "runner.pause", "runner.unpause", "runner.restart"])
+    for (const a of [
+      "runner.create",
+      "runner.update",
+      "runner.delete",
+      "runner.stop",
+      "runner.start",
+      "runner.pause",
+      "runner.unpause",
+      "runner.restart",
+    ])
       expect(actions.has(a)).toBe(true);
   });
 });

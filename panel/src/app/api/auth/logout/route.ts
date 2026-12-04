@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { destroySession, SESSION_COOKIE } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {

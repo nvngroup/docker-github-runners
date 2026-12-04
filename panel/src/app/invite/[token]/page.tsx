@@ -1,9 +1,9 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
+import { ErrorBox, Field } from "@/components/ui";
 import { api } from "@/lib/client";
 import { ROLE_LABEL, type TenantRole } from "@/lib/schema";
-import { ErrorBox, Field } from "@/components/ui";
 
 type Peek = { kind: "invite" | "reset"; email: string; role: TenantRole | null; tenantName: string };
 
@@ -18,7 +18,9 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<Peek>("GET", `/api/invites/${token}`).then((r) => (r.ok ? setPeek(r.data) : setInvalid(r.error ?? "Convite inválido")));
+    api<Peek>("GET", `/api/invites/${token}`).then((r) =>
+      r.ok ? setPeek(r.data) : setInvalid(r.error ?? "Convite inválido"),
+    );
   }, [token]);
 
   async function submit(e: React.FormEvent) {
@@ -26,7 +28,10 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
     setBusy(true);
     setError("");
     setFields({});
-    const res = await api("POST", `/api/invites/${token}`, { name: peek?.kind === "invite" ? name : undefined, password });
+    const res = await api("POST", `/api/invites/${token}`, {
+      name: peek?.kind === "invite" ? name : undefined,
+      password,
+    });
     if (res.ok) {
       window.location.href = "/";
       return;
@@ -53,7 +58,9 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
                   <b className="text-zinc-200">{peek.role ? ROLE_LABEL[peek.role] : ""}</b>.
                 </>
               ) : (
-                <>Defina uma nova senha para entrar em <b className="text-zinc-200">{peek.tenantName}</b>.</>
+                <>
+                  Defina uma nova senha para entrar em <b className="text-zinc-200">{peek.tenantName}</b>.
+                </>
               )}
             </p>
             <Field label="E-mail">
@@ -74,7 +81,10 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
               />
             </Field>
             {error && !Object.keys(fields).length && <ErrorBox>{error}</ErrorBox>}
-            <button className="btn btn-primary w-full" disabled={busy || !password || (peek.kind === "invite" && !name.trim())}>
+            <button
+              className="btn btn-primary w-full"
+              disabled={busy || !password || (peek.kind === "invite" && !name.trim())}
+            >
               {busy ? "Salvando…" : peek.kind === "invite" ? "Criar conta e entrar" : "Salvar senha e entrar"}
             </button>
           </form>

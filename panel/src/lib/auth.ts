@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
-import { DUMMY_HASH, randomToken, sha256, verifyPassword } from "./crypto";
 import { SESSION_COOKIE, SESSION_TTL_S } from "./constants";
+import { DUMMY_HASH, randomToken, sha256, verifyPassword } from "./crypto";
 import { db } from "./db";
 import { HttpError } from "./errors";
 import type { Role } from "./schema";
@@ -67,7 +67,14 @@ export async function sessionFromToken(token: string | undefined): Promise<Sessi
     where s.token_hash = ${sha256(token)} and s.expires_at > now()
       and not u.disabled and coalesce(not t.disabled, true)`;
   return row
-    ? { id: row.id, email: row.email, name: row.name, role: row.role, tenantId: row.tenant_id, tenantName: row.tenant_name }
+    ? {
+        id: row.id,
+        email: row.email,
+        name: row.name,
+        role: row.role,
+        tenantId: row.tenant_id,
+        tenantName: row.tenant_name,
+      }
     : null;
 }
 

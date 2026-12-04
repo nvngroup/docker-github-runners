@@ -1,17 +1,30 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import * as meRoute from "@/app/api/auth/me/route";
-import * as adminRunnersRoute from "@/app/api/admin/runners/route";
-import * as adminRunnerRoute from "@/app/api/admin/runners/[tenantId]/[name]/route";
-import * as adminRunnerActionRoute from "@/app/api/admin/runners/[tenantId]/[name]/[action]/route";
-import * as legacyRoute from "@/app/api/admin/legacy/route";
 import * as adoptRoute from "@/app/api/admin/legacy/[name]/adopt/route";
+import * as legacyRoute from "@/app/api/admin/legacy/route";
+import * as adminRunnerActionRoute from "@/app/api/admin/runners/[tenantId]/[name]/[action]/route";
+import * as adminRunnerRoute from "@/app/api/admin/runners/[tenantId]/[name]/route";
+import * as adminRunnersRoute from "@/app/api/admin/runners/route";
 import * as tenantRoute from "@/app/api/admin/tenants/[id]/route";
+import * as meRoute from "@/app/api/auth/me/route";
 import * as runnersRoute from "@/app/api/runners/route";
 import { db } from "@/lib/db";
 import { fakeDocker } from "../support/fake-docker";
-import { call, createTenantWithOwner, hasDb, loginAdmin, resetEnvironment, RUNNER_IMAGE, type TenantFixture } from "../support/http";
+import {
+  call,
+  createTenantWithOwner,
+  hasDb,
+  loginAdmin,
+  RUNNER_IMAGE,
+  resetEnvironment,
+  type TenantFixture,
+} from "../support/http";
 
-const L = { managed: "io.runner-panel.managed", runner: "io.runner-panel.runner", role: "io.runner-panel.role", legacy: "io.runner-panel.config" };
+const L = {
+  managed: "io.runner-panel.managed",
+  runner: "io.runner-panel.runner",
+  role: "io.runner-panel.role",
+  legacy: "io.runner-panel.config",
+};
 
 const runner = (name: string, scale = 1) => ({
   name,
@@ -46,7 +59,9 @@ describe.skipIf(!hasDb)("admin da plataforma: runners de todos os tenants e lega
     test("lista tudo, com o tenant de cada runner, ordenado por tenant e nome", async () => {
       const r = await call(adminRunnersRoute.GET, { token: admin });
       expect(r.status).toBe(200);
-      expect(r.body.map((x: { tenantName: string; name: string; state: string }) => [x.tenantName, x.name, x.state])).toEqual([
+      expect(
+        r.body.map((x: { tenantName: string; name: string; state: string }) => [x.tenantName, x.name, x.state]),
+      ).toEqual([
         ["Tenant acme", "build", "running"],
         ["Tenant globex", "build", "running"],
         ["Tenant globex", "deploy", "running"],
@@ -56,30 +71,64 @@ describe.skipIf(!hasDb)("admin da plataforma: runners de todos os tenants e lega
     });
 
     test("admin para o runner de um tenant específico (mesmo nome em outro tenant não é afetado)", async () => {
-      const r = await call(adminRunnerActionRoute.POST, { method: "POST", token: admin, params: { tenantId: globex.id, name: "build", action: "stop" } });
+      const r = await call(adminRunnerActionRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { tenantId: globex.id, name: "build", action: "stop" },
+      });
       expect(r.status).toBe(200);
       expect(r.body.state).toBe("stopped");
       expect((await runnerContainers(acme.id, "build")).every((c) => c.State === "running")).toBe(true);
-      await call(adminRunnerActionRoute.POST, { method: "POST", token: admin, params: { tenantId: globex.id, name: "build", action: "start" } });
+      await call(adminRunnerActionRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { tenantId: globex.id, name: "build", action: "start" },
+      });
     });
 
     test("ação desconhecida: 422; runner inexistente: 404", async () => {
-      const bad = await call(adminRunnerActionRoute.POST, { method: "POST", token: admin, params: { tenantId: acme.id, name: "build", action: "rm" } });
+      const bad = await call(adminRunnerActionRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { tenantId: acme.id, name: "build", action: "rm" },
+      });
       expect(bad.status).toBe(422);
-      const missing = await call(adminRunnerActionRoute.POST, { method: "POST", token: admin, params: { tenantId: acme.id, name: "nada", action: "stop" } });
+      const missing = await call(adminRunnerActionRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { tenantId: acme.id, name: "nada", action: "stop" },
+      });
       expect(missing.status).toBe(404);
     });
 
     test("owner de tenant não usa as rotas de admin (403)", async () => {
-      const r = await call(adminRunnerActionRoute.POST, { method: "POST", token: acme.ownerToken, params: { tenantId: globex.id, name: "build", action: "stop" } });
+      const r = await call(adminRunnerActionRoute.POST, {
+        method: "POST",
+        token: acme.ownerToken,
+        params: { tenantId: globex.id, name: "build", action: "stop" },
+      });
       expect(r.status).toBe(403);
-      expect((await call(adminRunnerRoute.DELETE, { method: "DELETE", token: acme.ownerToken, params: { tenantId: globex.id, name: "build" } })).status).toBe(403);
+      expect(
+        (
+          await call(adminRunnerRoute.DELETE, {
+            method: "DELETE",
+            token: acme.ownerToken,
+            params: { tenantId: globex.id, name: "build" },
+          })
+        ).status,
+      ).toBe(403);
     });
 
     test("admin exclui o runner de um tenant e registra na auditoria do tenant", async () => {
-      const r = await call(adminRunnerRoute.DELETE, { method: "DELETE", token: admin, params: { tenantId: globex.id, name: "deploy" } });
+      const r = await call(adminRunnerRoute.DELETE, {
+        method: "DELETE",
+        token: admin,
+        params: { tenantId: globex.id, name: "deploy" },
+      });
       expect(r.status).toBe(204);
-      expect((await call(runnersRoute.GET, { token: globex.ownerToken })).body.map((x: { name: string }) => x.name)).toEqual(["build"]);
+      expect(
+        (await call(runnersRoute.GET, { token: globex.ownerToken })).body.map((x: { name: string }) => x.name),
+      ).toEqual(["build"]);
       const [a] = await db()`select action, target, tenant_id from audit_log where action = 'admin.runner.delete'`;
       expect(a).toEqual({ action: "admin.runner.delete", target: "deploy", tenant_id: globex.id });
     });
@@ -87,7 +136,12 @@ describe.skipIf(!hasDb)("admin da plataforma: runners de todos os tenants e lega
 
   describe("desativar e excluir tenant com runners", () => {
     test("desativar para todos os runners do tenant (sem apagar) e derruba as sessões", async () => {
-      const r = await call(tenantRoute.PATCH, { method: "PATCH", token: admin, params: { id: globex.id }, body: { disabled: true } });
+      const r = await call(tenantRoute.PATCH, {
+        method: "PATCH",
+        token: admin,
+        params: { id: globex.id },
+        body: { disabled: true },
+      });
       expect(r.status).toBe(200);
       const cs = await runnerContainers(globex.id, "build");
       expect(cs).toHaveLength(2);
@@ -139,43 +193,94 @@ describe.skipIf(!hasDb)("admin da plataforma: runners de todos os tenants e lega
       expect(r.status).toBe(200);
       const byName = Object.fromEntries(r.body.map((x: { name: string }) => [x.name, x]));
       expect(Object.keys(byName).sort()).toEqual(["grande", "sem-token", "velho"]);
-      expect(byName.velho).toEqual({ name: "velho", instances: 2, state: "running", scope: "org", target: "acme", image: "old/runner:1" });
+      expect(byName.velho).toEqual({
+        name: "velho",
+        instances: 2,
+        state: "running",
+        scope: "org",
+        target: "acme",
+        image: "old/runner:1",
+      });
     });
 
     test("tenant inválido: 422; legado inexistente: 404", async () => {
-      expect((await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "velho" }, body: { tenantId: "x" } })).status).toBe(422);
-      const r = await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "nao-existe" }, body: { tenantId: acme.id } });
+      expect(
+        (
+          await call(adoptRoute.POST, {
+            method: "POST",
+            token: admin,
+            params: { name: "velho" },
+            body: { tenantId: "x" },
+          })
+        ).status,
+      ).toBe(422);
+      const r = await call(adoptRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { name: "nao-existe" },
+        body: { tenantId: acme.id },
+      });
       expect(r.status).toBe(404);
       expect(r.body.error).toBe("Runner legado não encontrado");
     });
 
     test("legado sem ACCESS_TOKEN: 422", async () => {
-      const r = await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "sem-token" }, body: { tenantId: acme.id } });
+      const r = await call(adoptRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { name: "sem-token" },
+        body: { tenantId: acme.id },
+      });
       expect(r.status).toBe(422);
       expect(r.body.error).toBe("O runner legado não tem ACCESS_TOKEN");
     });
 
     test("sem quota no tenant: 422 e os containers antigos continuam intactos e rodando", async () => {
       // acme já usa 2 instâncias; com limite 4, as 3 do "grande" não cabem
-      await call(tenantRoute.PATCH, { method: "PATCH", token: admin, params: { id: acme.id }, body: { maxInstances: 4 } });
-      const r = await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "grande" }, body: { tenantId: acme.id } });
+      await call(tenantRoute.PATCH, {
+        method: "PATCH",
+        token: admin,
+        params: { id: acme.id },
+        body: { maxInstances: 4 },
+      });
+      const r = await call(adoptRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { name: "grande" },
+        body: { tenantId: acme.id },
+      });
       expect(r.status).toBe(422);
       const left = [...fakeDocker.containers.values()].filter((c) => c.Name.startsWith("legacy-grande"));
       expect(left).toHaveLength(3);
       expect(left.every((c) => c.State === "running")).toBe(true);
-      await call(tenantRoute.PATCH, { method: "PATCH", token: admin, params: { id: acme.id }, body: { maxInstances: 5 } });
+      await call(tenantRoute.PATCH, {
+        method: "PATCH",
+        token: admin,
+        params: { id: acme.id },
+        body: { maxInstances: 5 },
+      });
     });
 
     test("se o Docker falhar ao subir os novos, os antigos voltam a rodar", async () => {
       fakeDocker.failNext("POST", /^\/containers\/create$/, 500, "falha ao criar");
-      const r = await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "velho" }, body: { tenantId: acme.id } });
+      const r = await call(adoptRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { name: "velho" },
+        body: { tenantId: acme.id },
+      });
       expect(r.status).toBe(503);
       expect(oldIds.every((id) => fakeDocker.containers.get(id)?.State === "running")).toBe(true);
       expect((await db()`select 1 from runners where name = 'velho'`).length).toBe(0);
     });
 
     test("adota: recria no modelo novo (dind, imagem fixa) dentro do tenant e remove os antigos", async () => {
-      const r = await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "velho" }, body: { tenantId: acme.id } });
+      const r = await call(adoptRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { name: "velho" },
+        body: { tenantId: acme.id },
+      });
       expect(r.status).toBe(200);
       expect(r.body).toMatchObject({
         name: "velho",
@@ -198,20 +303,48 @@ describe.skipIf(!hasDb)("admin da plataforma: runners de todos os tenants e lega
     test("o adotado some da lista de legados; adotar de novo é 404", async () => {
       const r = await call(legacyRoute.GET, { token: admin });
       expect(r.body.map((x: { name: string }) => x.name).sort()).toEqual(["grande", "sem-token"]);
-      expect((await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "velho" }, body: { tenantId: acme.id } })).status).toBe(404);
+      expect(
+        (
+          await call(adoptRoute.POST, {
+            method: "POST",
+            token: admin,
+            params: { name: "velho" },
+            body: { tenantId: acme.id },
+          })
+        ).status,
+      ).toBe(404);
     });
 
     test("nome já usado no tenant: 409", async () => {
-      await call(tenantRoute.PATCH, { method: "PATCH", token: admin, params: { id: acme.id }, body: { maxRunners: 5 } });
+      await call(tenantRoute.PATCH, {
+        method: "PATCH",
+        token: admin,
+        params: { id: acme.id },
+        body: { maxRunners: 5 },
+      });
       seedLegacy("build", 1);
-      const r = await call(adoptRoute.POST, { method: "POST", token: admin, params: { name: "build" }, body: { tenantId: acme.id } });
+      const r = await call(adoptRoute.POST, {
+        method: "POST",
+        token: admin,
+        params: { name: "build" },
+        body: { tenantId: acme.id },
+      });
       expect(r.status).toBe(409);
       expect(r.body.error).toBe('O tenant já tem um runner "build"');
     });
 
     test("owner de tenant não vê nem adota legados (403)", async () => {
       expect((await call(legacyRoute.GET, { token: acme.ownerToken })).status).toBe(403);
-      expect((await call(adoptRoute.POST, { method: "POST", token: acme.ownerToken, params: { name: "grande" }, body: { tenantId: acme.id } })).status).toBe(403);
+      expect(
+        (
+          await call(adoptRoute.POST, {
+            method: "POST",
+            token: acme.ownerToken,
+            params: { name: "grande" },
+            body: { tenantId: acme.id },
+          })
+        ).status,
+      ).toBe(403);
     });
   });
 });

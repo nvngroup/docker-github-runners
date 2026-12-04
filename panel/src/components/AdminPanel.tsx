@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, inviteLink } from "@/lib/client";
 import type { AdminRunnerView, LegacyView } from "@/lib/runners";
 import type { RunnerAction, TenantView } from "@/lib/schema";
-import { STATE_STYLE } from "./Dashboard";
+import { runnerStyle } from "./Dashboard";
 import { TeamManager } from "./TeamManager";
 import { ErrorBox, Field, LinkModal, Modal } from "./ui";
 
@@ -104,10 +104,13 @@ export function AdminPanel({ meId }: { meId: string }) {
                       <span className={`h-2.5 w-2.5 rounded-full ${t.disabled ? "bg-zinc-500" : "bg-emerald-500"}`} />
                       {t.name}
                       <span className="text-xs font-normal text-zinc-500">{t.slug}</span>
-                      {t.disabled && <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">desativado</span>}
+                      {t.disabled && (
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">desativado</span>
+                      )}
                     </h2>
                     <p className="mt-1 text-sm text-zinc-400">
-                      {t.userCount} usuário(s) · runners {t.runnerCount}/{t.maxRunners} · instâncias {t.instanceCount}/{t.maxInstances}
+                      {t.userCount} usuário(s) · runners {t.runnerCount}/{t.maxRunners} · instâncias {t.instanceCount}/
+                      {t.maxInstances}
                     </p>
                     <p className="mt-0.5 text-xs text-zinc-500">
                       por instância: {t.instanceCpus} CPU · {t.instanceMemoryMb} MB
@@ -124,7 +127,11 @@ export function AdminPanel({ meId }: { meId: string }) {
                       className="btn"
                       disabled={busy === t.id}
                       onClick={() => {
-                        if (!t.disabled && !confirm(`Desativar "${t.name}"? Os usuários perdem o acesso e os runners são parados.`)) return;
+                        if (
+                          !t.disabled &&
+                          !confirm(`Desativar "${t.name}"? Os usuários perdem o acesso e os runners são parados.`)
+                        )
+                          return;
                         run(t.id, () => api("PATCH", `/api/admin/tenants/${t.id}`, { disabled: !t.disabled }));
                       }}
                     >
@@ -156,11 +163,14 @@ export function AdminPanel({ meId }: { meId: string }) {
           <ul className="space-y-3">
             {runners.map((r) => {
               const key = `${r.tenantId}/${r.name}`;
-              const s = STATE_STYLE[r.state];
+              const s = runnerStyle(r);
               const base = `/api/admin/runners/${r.tenantId}/${encodeURIComponent(r.name)}`;
               const act = (a: RunnerAction) => run(key, () => api("POST", `${base}/${a}`));
               return (
-                <li key={key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <li
+                  key={key}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
+                >
                   <div className="min-w-0">
                     <p className="flex items-center gap-2 text-sm font-medium">
                       <span className={`h-2.5 w-2.5 rounded-full ${s.dot}`} />
@@ -180,7 +190,10 @@ export function AdminPanel({ meId }: { meId: string }) {
                     <button
                       className="btn btn-danger"
                       disabled={busy === key}
-                      onClick={() => confirm(`Excluir o runner "${r.name}" de ${r.tenantName}?`) && run(key, () => api("DELETE", base))}
+                      onClick={() =>
+                        confirm(`Excluir o runner "${r.name}" de ${r.tenantName}?`) &&
+                        run(key, () => api("DELETE", base))
+                      }
                     >
                       Excluir
                     </button>
@@ -194,8 +207,9 @@ export function AdminPanel({ meId }: { meId: string }) {
       {tab === "legacy" && (
         <div className="space-y-3">
           <p className="text-sm text-zinc-400">
-            Runners criados antes do multi-tenant (sem dono). Importar move o runner para um tenant: a config e o token são
-            lidos dos containers, e ele é recriado no novo modelo (com Docker isolado). Ele fica offline por alguns segundos.
+            Runners criados antes do multi-tenant (sem dono). Importar move o runner para um tenant: a config e o token
+            são lidos dos containers, e ele é recriado no novo modelo (com Docker isolado). Ele fica offline por alguns
+            segundos.
           </p>
           {legacy.map((l) => (
             <LegacyRow
@@ -204,7 +218,9 @@ export function AdminPanel({ meId }: { meId: string }) {
               tenants={(tenants ?? []).filter((t) => !t.disabled)}
               busy={busy === `legacy:${l.name}`}
               onAdopt={(tenantId) =>
-                run(`legacy:${l.name}`, () => api("POST", `/api/admin/legacy/${encodeURIComponent(l.name)}/adopt`, { tenantId }))
+                run(`legacy:${l.name}`, () =>
+                  api("POST", `/api/admin/legacy/${encodeURIComponent(l.name)}/adopt`, { tenantId }),
+                )
               }
             />
           ))}
@@ -224,7 +240,14 @@ export function AdminPanel({ meId }: { meId: string }) {
       )}
 
       {team && (
-        <Modal title={`Equipe · ${team.name}`} wide onClose={() => { setTeam(null); load(); }}>
+        <Modal
+          title={`Equipe · ${team.name}`}
+          wide
+          onClose={() => {
+            setTeam(null);
+            load();
+          }}
+        >
           <TeamManager
             meId={meId}
             endpoints={{
@@ -274,7 +297,10 @@ function LegacyRow({
         <button
           className="btn btn-primary"
           disabled={!tenantId || busy}
-          onClick={() => confirm(`Importar "${item.name}"? O runner será recriado e ficará offline por alguns segundos.`) && onAdopt(tenantId)}
+          onClick={() =>
+            confirm(`Importar "${item.name}"? O runner será recriado e ficará offline por alguns segundos.`) &&
+            onAdopt(tenantId)
+          }
         >
           {busy ? "Importando…" : "Importar"}
         </button>
@@ -369,10 +395,26 @@ function TenantForm({
         {!tenant && (
           <>
             <Field label="Identificador" hint="Único; não pode ser alterado depois" error={fields.slug}>
-              <input className="input" value={v.slug} onChange={(e) => { setSlugTouched(true); set("slug", e.target.value); }} />
+              <input
+                className="input"
+                value={v.slug}
+                onChange={(e) => {
+                  setSlugTouched(true);
+                  set("slug", e.target.value);
+                }}
+              />
             </Field>
-            <Field label="E-mail do owner (opcional)" hint="Gera um link de convite para a primeira pessoa do tenant" error={fields.ownerEmail}>
-              <input className="input" type="email" value={v.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} />
+            <Field
+              label="E-mail do owner (opcional)"
+              hint="Gera um link de convite para a primeira pessoa do tenant"
+              error={fields.ownerEmail}
+            >
+              <input
+                className="input"
+                type="email"
+                value={v.ownerEmail}
+                onChange={(e) => set("ownerEmail", e.target.value)}
+              />
             </Field>
           </>
         )}

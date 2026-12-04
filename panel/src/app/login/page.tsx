@@ -24,7 +24,10 @@ export default function LoginPage() {
 
   return (
     <main className="grid min-h-screen place-items-center px-4">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+      <form
+        onSubmit={submit}
+        className="w-full max-w-sm space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-6"
+      >
         <h1 className="text-lg font-semibold">Runner Panel</h1>
         <input
           type="email"

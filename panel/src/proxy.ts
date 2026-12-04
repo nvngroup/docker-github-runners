@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE } from "@/lib/constants";
 
 const PUBLIC = [/^\/login$/, /^\/invite\//, /^\/api\/auth\/login$/, /^\/api\/invites\//];

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, inviteLink } from "@/lib/client";
-import { ROLE_LABEL, TENANT_ROLES, type InviteView, type TenantRole, type UserView } from "@/lib/schema";
+import { type InviteView, ROLE_LABEL, TENANT_ROLES, type TenantRole, type UserView } from "@/lib/schema";
 import { ErrorBox, Field, LinkModal } from "./ui";
 
 export type TeamEndpoints = {
@@ -81,7 +81,9 @@ export function TeamManager({ endpoints, meId }: { endpoints: TeamEndpoints; meI
                 <div className="min-w-0">
                   <p className="truncate text-sm">
                     {u.name} {me && <span className="text-xs text-zinc-500">(você)</span>}
-                    {u.disabled && <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">desativado</span>}
+                    {u.disabled && (
+                      <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">desativado</span>
+                    )}
                   </p>
                   <p className="truncate text-xs text-zinc-500">{u.email}</p>
                 </div>
@@ -90,9 +92,7 @@ export function TeamManager({ endpoints, meId }: { endpoints: TeamEndpoints; meI
                     className="input w-auto!"
                     value={u.role}
                     disabled={me}
-                    onChange={(e) =>
-                      act(() => api("PATCH", `${endpoints.userBase}/${u.id}`, { role: e.target.value }))
-                    }
+                    onChange={(e) => act(() => api("PATCH", `${endpoints.userBase}/${u.id}`, { role: e.target.value }))}
                   >
                     {TENANT_ROLES.map((r) => (
                       <option key={r} value={r}>
@@ -113,7 +113,9 @@ export function TeamManager({ endpoints, meId }: { endpoints: TeamEndpoints; meI
                   <button
                     className="btn btn-danger"
                     disabled={me}
-                    onClick={() => confirm(`Remover ${u.email}?`) && act(() => api("DELETE", `${endpoints.userBase}/${u.id}`))}
+                    onClick={() =>
+                      confirm(`Remover ${u.email}?`) && act(() => api("DELETE", `${endpoints.userBase}/${u.id}`))
+                    }
                   >
                     Remover
                   </button>
@@ -127,9 +129,18 @@ export function TeamManager({ endpoints, meId }: { endpoints: TeamEndpoints; meI
 
       <section>
         <h2 className="mb-3 font-medium">Convidar</h2>
-        <form onSubmit={invite} className="grid gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+        <form
+          onSubmit={invite}
+          className="grid gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 sm:grid-cols-[1fr_auto_auto] sm:items-end"
+        >
           <Field label="E-mail" error={fields.email}>
-            <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="pessoa@empresa.com" />
+            <input
+              className="input"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="pessoa@empresa.com"
+            />
           </Field>
           <Field label="Papel" error={fields.role}>
             <select className="input" value={role} onChange={(e) => setRole(e.target.value as TenantRole)}>
@@ -154,7 +165,11 @@ export function TeamManager({ endpoints, meId }: { endpoints: TeamEndpoints; meI
             {data.invites.map((i) => (
               <li key={i.id} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
                 <span className="truncate">
-                  {i.email} <span className="text-xs text-zinc-500">{i.kind === "reset" ? "redefinição de senha" : i.role ? ROLE_LABEL[i.role] : ""} · expira {new Date(i.expiresAt).toLocaleDateString()}</span>
+                  {i.email}{" "}
+                  <span className="text-xs text-zinc-500">
+                    {i.kind === "reset" ? "redefinição de senha" : i.role ? ROLE_LABEL[i.role] : ""} · expira{" "}
+                    {new Date(i.expiresAt).toLocaleDateString()}
+                  </span>
                 </span>
                 <button className="btn" onClick={() => act(() => api("DELETE", endpoints.revokeInvite(i.id)))}>
                   Revogar

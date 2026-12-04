@@ -27,14 +27,16 @@ const RESERVED_ENV = new Set([
  * A imagem do runner monta a chamada da API a partir de REPO_URL; um ".git" ou "/" no fim
  * vira 404 ao pedir o token de registro ("Invalid configuration provided for token").
  */
-export const normalizeRepoUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
+export const normalizeRepoUrl = (url: string) =>
+  url
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "");
 
 export const runnerConfigSchema = z
   .object({
     /** Nome no painel (único por tenant). */
-    name: z
-      .string()
-      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/, "Use letras, números, '.', '_' ou '-' (máx. 63)"),
+    name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/, "Use letras, números, '.', '_' ou '-' (máx. 63)"),
     scope: z.enum(["repo", "org", "ent"]),
     /** Quantidade de instâncias idênticas (1 a MAX_SCALE). */
     scale: z.number().int().min(1).max(MAX_SCALE, `No máximo ${MAX_SCALE} instâncias`).default(1),
@@ -105,12 +107,22 @@ export type ContainerState =
 /** Estado do grupo: "partial" quando as instâncias não estão todas iguais. */
 export type RunnerState = ContainerState | "partial";
 
+/**
+ * O que o runner está fazendo, lido dos processos do container (só quando state = "running"):
+ * - starting: o container subiu, mas o Runner.Listener ainda não (configurando/registrando no GitHub)
+ * - idle: Runner.Listener conectado, aguardando job
+ * - busy: há um Runner.Worker, ou seja, um job em execução
+ */
+export type RunnerActivity = "starting" | "idle" | "busy";
+
 export type InstanceView = {
   /** 1..scale */
   index: number;
   containerName: string;
   state: ContainerState;
   status: string;
+  /** null quando o container não está rodando ou os processos não puderam ser lidos */
+  activity: RunnerActivity | null;
 };
 
 /** Um runner = grupo de 1..MAX_SCALE instâncias com a mesma configuração. */
@@ -138,12 +150,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   viewer: "Leitor",
 };
 
-const email = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .email("E-mail inválido")
-  .max(200);
+const email = z.string().trim().toLowerCase().email("E-mail inválido").max(200);
 
 export const passwordSchema = z
   .string()

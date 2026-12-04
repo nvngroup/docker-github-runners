@@ -1,6 +1,6 @@
 import { destroyUserSessions, type SessionUser } from "./auth";
-import { sha256, randomToken, hashPassword, verifyPassword } from "./crypto";
 import { INVITE_TTL_S } from "./constants";
+import { hashPassword, randomToken, sha256, verifyPassword } from "./crypto";
 import { db, migrate } from "./db";
 import { HttpError } from "./errors";
 import { destroyTenantRunners, stopTenantRunners } from "./runners";
@@ -279,7 +279,12 @@ export async function peekInvite(token: string) {
     from invites i join tenants t on t.id = i.tenant_id
     where i.token_hash = ${sha256(token)} and i.accepted_at is null and i.expires_at > now() and not t.disabled`;
   if (!r) throw new HttpError(404, "Convite inválido ou expirado");
-  return { kind: r.kind as "invite" | "reset", email: r.email as string, role: r.role as TenantRole | null, tenantName: r.tenant_name as string };
+  return {
+    kind: r.kind as "invite" | "reset",
+    email: r.email as string,
+    role: r.role as TenantRole | null,
+    tenantName: r.tenant_name as string,
+  };
 }
 
 /** Consome o convite: cria o usuário (invite) ou troca a senha (reset). Devolve o e-mail para o login. */
@@ -331,7 +336,9 @@ export async function bootstrap() {
 
   if (n === 0) {
     if (!email || !password) {
-      console.warn("[panel] Nenhum admin da plataforma existe. Defina ADMIN_EMAIL e ADMIN_PASSWORD para criar o primeiro.");
+      console.warn(
+        "[panel] Nenhum admin da plataforma existe. Defina ADMIN_EMAIL e ADMIN_PASSWORD para criar o primeiro.",
+      );
       return;
     }
     if (password.length < 10) throw new Error("ADMIN_PASSWORD precisa ter ao menos 10 caracteres");

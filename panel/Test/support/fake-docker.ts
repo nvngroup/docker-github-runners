@@ -1,7 +1,7 @@
+import { rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rmSync } from "node:fs";
 
 /**
  * Docker Engine API falsa, em memória, servida num socket Unix (o painel recebe o caminho em

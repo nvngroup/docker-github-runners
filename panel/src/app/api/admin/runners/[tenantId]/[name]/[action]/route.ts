@@ -11,7 +11,8 @@ export const POST = (
 ) =>
   platformRoute(async ({ user }) => {
     const { tenantId, name, action } = await params;
-    if (!(RUNNER_ACTIONS as readonly string[]).includes(action)) throw new HttpError(422, `Ação desconhecida: ${action}`);
+    if (!(RUNNER_ACTIONS as readonly string[]).includes(action))
+      throw new HttpError(422, `Ação desconhecida: ${action}`);
     const view = await runnerAction(tenantId, name, action as RunnerAction);
     await audit(user, `admin.runner.${action}`, name, tenantId);
     return view;

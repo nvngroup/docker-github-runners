@@ -72,7 +72,10 @@ export function LogsModal({
           </div>
         </div>
         {error && <p className="px-4 pt-3 text-sm text-red-400">{error}</p>}
-        <pre ref={box} className="flex-1 overflow-auto whitespace-pre-wrap break-all p-4 font-mono text-xs leading-relaxed text-zinc-300">
+        <pre
+          ref={box}
+          className="flex-1 overflow-auto whitespace-pre-wrap break-all p-4 font-mono text-xs leading-relaxed text-zinc-300"
+        >
           {logs || "Sem logs ainda."}
         </pre>
       </div>

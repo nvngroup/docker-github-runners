@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
-import * as loginRoute from "@/app/api/auth/login/route";
-import * as tenantsRoute from "@/app/api/admin/tenants/route";
 import * as tenantInvitesRoute from "@/app/api/admin/tenants/[id]/invites/route";
+import * as tenantsRoute from "@/app/api/admin/tenants/route";
+import * as loginRoute from "@/app/api/auth/login/route";
 import * as inviteTokenRoute from "@/app/api/invites/[token]/route";
 import { bootstrap } from "@/lib/accounts";
 import { SESSION_COOKIE } from "@/lib/constants";
@@ -83,7 +83,6 @@ export const RUNNER_IMAGE = "myoung34/github-runner:latest";
 export const DIND_IMAGE = "docker:dind";
 
 /* ------------------------------ fluxos de usuário ------------------------------ */
-
 
 /** Faz login pela rota real e devolve o token do cookie. */
 export async function login(email: string, password: string): Promise<string> {

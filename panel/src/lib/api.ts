@@ -1,9 +1,11 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { getSession, type SessionUser } from "./auth";
+import { getSession, SESSION_COOKIE, type SessionUser, sessionFromToken } from "./auth";
 import { DockerError } from "./docker";
 import { HttpError } from "./errors";
 import { canManageTeam, canWriteRunners, isPlatformAdmin } from "./permissions";
+import { sseResponse } from "./sse";
 
 export type UserCtx = { user: SessionUser };
 export type TenantCtx = { user: SessionUser; tenantId: string };
@@ -67,15 +69,49 @@ export const platformRoute = (fn: Handler<UserCtx>, status = 200) =>
  * Usuário de um tenant com o papel mínimo exigido.
  * O tenantId vem SEMPRE da sessão, nunca da requisição: um usuário não consegue apontar para outro tenant.
  */
-export const tenantRoute = (min: "read" | "write" | "owner", fn: Handler<TenantCtx>, status = 200) =>
-  run(
-    async () => {
-      const { user } = await requireUser();
-      if (!user.tenantId) throw new HttpError(403, "Esta área é para usuários de um tenant");
-      const ok = min === "read" || (min === "write" ? canWriteRunners(user.role) : canManageTeam(user.role));
-      if (!ok) throw new HttpError(403, "Seu papel não permite esta ação");
-      return { user, tenantId: user.tenantId };
+export const tenantRoute = (min: TenantMin, fn: Handler<TenantCtx>, status = 200) =>
+  run(async () => tenantCtx((await requireUser()).user, min), fn, status);
+
+type TenantMin = "read" | "write" | "owner";
+
+function tenantCtx(user: SessionUser, min: TenantMin): TenantCtx {
+  if (!user.tenantId) throw new HttpError(403, "Esta área é para usuários de um tenant");
+  const ok = min === "read" || (min === "write" ? canWriteRunners(user.role) : canManageTeam(user.role));
+  if (!ok) throw new HttpError(403, "Seu papel não permite esta ação");
+  return { user, tenantId: user.tenantId };
+}
+
+/** Mensagem de erro igual à que a rota JSON devolveria (e o mesmo log no servidor). */
+async function errorMessage(err: unknown): Promise<string> {
+  const body = (await toResponse(err).json()) as { error?: string };
+  return body.error ?? "Erro interno";
+}
+
+/**
+ * Stream SSE de um tenant (ver ./sse). A sessão é revalidada a cada ciclo: logout, sessão expirada,
+ * usuário removido ou trocado de tenant encerram o stream com `event: unauthorized`.
+ */
+export async function tenantStream(
+  req: Request,
+  min: TenantMin,
+  load: (ctx: TenantCtx) => Promise<unknown>,
+  intervalMs?: number,
+): Promise<Response> {
+  let first: TenantCtx;
+  try {
+    first = tenantCtx((await requireUser()).user, min);
+  } catch (err) {
+    return toResponse(err);
+  }
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return sseResponse({
+    signal: req.signal,
+    intervalMs,
+    describeError: errorMessage,
+    tick: async () => {
+      const user = await sessionFromToken(token);
+      if (!user || user.tenantId !== first.tenantId) return null;
+      return load(tenantCtx(user, min));
     },
-    fn,
-    status,
-  );
+  });
+}

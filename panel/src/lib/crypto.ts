@@ -28,8 +28,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
 }
 
 /** Hash "descartável" para gastar o mesmo tempo quando o e-mail não existe (evita enumerar usuários). */
-export const DUMMY_HASH =
-  "scrypt$AAAAAAAAAAAAAAAAAAAAAA==$" + Buffer.alloc(64).toString("base64");
+export const DUMMY_HASH = "scrypt$AAAAAAAAAAAAAAAAAAAAAA==$" + Buffer.alloc(64).toString("base64");
 
 /* ------------------------------ tokens ------------------------------ */
 

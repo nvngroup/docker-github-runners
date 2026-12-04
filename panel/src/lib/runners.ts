@@ -1,17 +1,20 @@
 import { decryptSecret, encryptSecret, sha256 } from "./crypto";
 import { db } from "./db";
-import { docker, type ContainerSummary, type CreateContainerBody } from "./docker";
+import { type ContainerSummary, type CreateContainerBody, docker } from "./docker";
 import { HttpError } from "./errors";
+import { type GithubRunner, type GithubTarget, listGithubRunners } from "./github";
 import {
+  type ContainerState,
+  type InstanceView,
   MAX_SCALE,
   normalizeRepoUrl,
-  runnerConfigSchema,
-  type ContainerState,
   type PublicRunnerConfig,
   type RunnerAction,
+  type RunnerActivity,
   type RunnerConfig,
   type RunnerState,
   type RunnerView,
+  runnerConfigSchema,
 } from "./schema";
 
 /**
@@ -91,6 +94,12 @@ const nameOf = (id: string, i: number) => ({
   vol: `gh-work-${short(id)}-${i}`,
 });
 
+/** Nome da instância no GitHub; único por instância (o --replace do runner derrubaria um de mesmo nome). */
+const githubName = (spec: Pick<Spec, "runnerName" | "name">, i: number) => {
+  const base = spec.runnerName || spec.name;
+  return i === 1 ? base : `${base}-${i}`;
+};
+
 const instanceOf = (c: ContainerSummary) => Number(c.Labels[L.instance]) || 1;
 const isActive = (s: ContainerState) => s === "running" || s === "paused" || s === "restarting";
 
@@ -153,7 +162,12 @@ export async function tenantUsage(tenantId: string) {
                          from runners where tenant_id = ${tenantId}`;
   const t = await getTenant(tenantId);
   return {
-    limits: { maxRunners: t.maxRunners, maxInstances: t.maxInstances, instanceCpus: t.instanceCpus, instanceMemoryMb: t.instanceMemoryMb },
+    limits: {
+      maxRunners: t.maxRunners,
+      maxInstances: t.maxInstances,
+      instanceCpus: t.instanceCpus,
+      instanceMemoryMb: t.instanceMemoryMb,
+    },
     usage: { runners: u.runners as number, instances: u.instances as number },
   };
 }
@@ -194,8 +208,7 @@ function buildRunner(row: RunnerRow, spec: Spec, token: string, i: number): Crea
   }
 
   // Nome único no GitHub por instância (o --replace do runner derrubaria um de mesmo nome).
-  const base = spec.runnerName || spec.name;
-  env.RUNNER_NAME = i === 1 ? base : `${base}-${i}`;
+  env.RUNNER_NAME = githubName(spec, i);
   if (spec.labels) env.LABELS = spec.labels;
   if (spec.runnerGroup) env.RUNNER_GROUP = spec.runnerGroup;
   if (spec.ephemeral) env.EPHEMERAL = "true";
@@ -353,8 +366,33 @@ async function destroyResources(runnerId: string) {
 
 /* ------------------------------ leitura ------------------------------ */
 
-function toView(row: RunnerRow, byInstance: Map<number, Found>): RunnerView {
-  const instances = Array.from({ length: row.scale }, (_, k) => {
+function githubTarget(spec: Spec): GithubTarget {
+  if (spec.scope === "repo") return { scope: "repo", repoUrl: normalizeRepoUrl(spec.repoUrl!) };
+  if (spec.scope === "org") return { scope: "org", orgName: spec.orgName! };
+  return { scope: "ent", enterpriseName: spec.enterpriseName! };
+}
+
+/** Runners do alvo no GitHub; null se não deu para consultar (token sem permissão, GitHub fora…). */
+async function githubRunnersOf(row: RunnerRow): Promise<Map<string, GithubRunner> | null> {
+  try {
+    return await listGithubRunners(githubTarget(row.config), decryptSecret(row.token_enc));
+  } catch (e) {
+    console.warn(`[runners] status do GitHub indisponível para "${row.name}":`, (e as Error).message);
+    return null;
+  }
+}
+
+/**
+ * Container rodando ≠ runner pronto. O GitHub diz se a instância está conectada (online) e se pegou job (busy);
+ * rodando mas ainda offline/não registrado = está subindo (config.sh / registro).
+ */
+function activityOf(gh: GithubRunner | undefined): RunnerActivity {
+  if (!gh || gh.status !== "online") return "starting";
+  return gh.busy ? "busy" : "idle";
+}
+
+async function toView(row: RunnerRow, byInstance: Map<number, Found>): Promise<RunnerView> {
+  const instances: InstanceView[] = Array.from({ length: row.scale }, (_, k) => {
     const i = k + 1;
     const c = byInstance.get(i)?.runner;
     return {
@@ -362,8 +400,18 @@ function toView(row: RunnerRow, byInstance: Map<number, Found>): RunnerView {
       containerName: nameOf(row.id, i).runner,
       state: c ? toContainerState(c.State) : ("missing" as ContainerState),
       status: c?.Status ?? "ausente",
+      activity: null,
     };
   });
+  // só consulta o GitHub se há algo rodando (o cache em ./github junta as consultas do mesmo alvo)
+  if (instances.some((x) => x.state === "running")) {
+    const gh = await githubRunnersOf(row);
+    if (gh) {
+      for (const x of instances) {
+        if (x.state === "running") x.activity = activityOf(gh.get(githubName(row.config, x.index)));
+      }
+    }
+  }
   const states = new Set(instances.map((x) => x.state));
   const state: RunnerState = states.size === 1 ? instances[0].state : "partial";
   const config: PublicRunnerConfig = { ...row.config, scale: row.scale };
@@ -392,7 +440,7 @@ export async function listRunners(tenantId: string): Promise<RunnerView[]> {
     where tenant_id = ${tenantId} order by name`;
   if (!rows.length) return [];
   const grouped = groupByRunner(await docker.listByLabel(`${L.tenant}=${tenantId}`));
-  return rows.map((r) => toView(r, grouped.get(r.id) ?? new Map()));
+  return Promise.all(rows.map((r) => toView(r, grouped.get(r.id) ?? new Map())));
 }
 
 export async function getRunner(tenantId: string, name: string): Promise<RunnerView> {
@@ -537,12 +585,16 @@ export async function deleteRunner(tenantId: string, name: string): Promise<void
 /* ------------------------------ operações por tenant (admin) ------------------------------ */
 
 export async function stopTenantRunners(tenantId: string) {
-  const rows = await db()<RunnerRow[]>`select id, tenant_id, name, config, token_enc, scale from runners where tenant_id = ${tenantId}`;
+  const rows = await db()<
+    RunnerRow[]
+  >`select id, tenant_id, name, config, token_enc, scale from runners where tenant_id = ${tenantId}`;
   await all(rows, (r) => runnerAction(tenantId, r.name, "stop"));
 }
 
 export async function destroyTenantRunners(tenantId: string) {
-  const rows = await db()<RunnerRow[]>`select id, tenant_id, name, config, token_enc, scale from runners where tenant_id = ${tenantId}`;
+  const rows = await db()<
+    RunnerRow[]
+  >`select id, tenant_id, name, config, token_enc, scale from runners where tenant_id = ${tenantId}`;
   await all(rows, (r) => withLock(r.id, () => destroyResources(r.id)));
 }
 
@@ -554,16 +606,25 @@ export async function listAllRunners(): Promise<AdminRunnerView[]> {
     from runners r join tenants t on t.id = r.tenant_id order by t.name, r.name`;
   if (!rows.length) return [];
   const grouped = groupByRunner(await docker.listByLabel(L.tenant));
-  return rows.map((r) => ({
-    ...toView(r, grouped.get(r.id) ?? new Map()),
-    tenantId: r.tenant_id,
-    tenantName: r.tenant_name,
-  }));
+  return Promise.all(
+    rows.map(async (r) => ({
+      ...(await toView(r, grouped.get(r.id) ?? new Map())),
+      tenantId: r.tenant_id,
+      tenantName: r.tenant_name,
+    })),
+  );
 }
 
 /* ------------------------------ runners "legados" (criados antes do multi-tenant) ------------------------------ */
 
-export type LegacyView = { name: string; instances: number; state: RunnerState; scope: string; target: string; image: string };
+export type LegacyView = {
+  name: string;
+  instances: number;
+  state: RunnerState;
+  scope: string;
+  target: string;
+  image: string;
+};
 
 type LegacyGroup = { name: string; containers: ContainerSummary[]; old: Record<string, unknown> };
 
@@ -633,7 +694,8 @@ export async function adoptLegacy(name: string, tenantId: string, userId: string
       values (${tenantId}, ${cfg.name}, ${sql.json(spec)}, ${encryptSecret(token)}, ${cfg.scale}, ${userId})
       returning id, tenant_id, name, config, token_enc, scale`;
   } catch (err) {
-    if ((err as { code?: string }).code === "23505") throw new HttpError(409, `O tenant já tem um runner "${cfg.name}"`);
+    if ((err as { code?: string }).code === "23505")
+      throw new HttpError(409, `O tenant já tem um runner "${cfg.name}"`);
     throw err;
   }
 

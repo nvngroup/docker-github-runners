@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-  decryptSecret,
   DUMMY_HASH,
+  decryptSecret,
   encryptSecret,
   hashPassword,
   randomToken,

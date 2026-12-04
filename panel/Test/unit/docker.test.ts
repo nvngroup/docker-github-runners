@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { docker, DockerError } from "@/lib/docker";
+import { DockerError, docker } from "@/lib/docker";
 import { fakeDocker } from "../support/fake-docker";
 
 /** Cliente da Docker Engine API (src/lib/docker.ts) falando com o Docker falso pelo socket. */
@@ -30,7 +30,12 @@ describe("cliente Docker", () => {
 
   test("ciclo de vida de um container e erros HTTP mapeados", async () => {
     fakeDocker.images.add("alpine:3");
-    const { Id } = await docker.create("c1", { Image: "alpine:3", Env: ["A=1"], Labels: { x: "1" }, HostConfig: { RestartPolicy: { Name: "" } } });
+    const { Id } = await docker.create("c1", {
+      Image: "alpine:3",
+      Env: ["A=1"],
+      Labels: { x: "1" },
+      HostConfig: { RestartPolicy: { Name: "" } },
+    });
     expect((await docker.inspect(Id)).Config.Env).toEqual(["A=1"]);
 
     await docker.start(Id);
@@ -42,7 +47,9 @@ describe("cliente Docker", () => {
     await docker.rename(Id, "c1-novo");
     expect(fakeDocker.find("c1-novo")?.State).toBe("exited");
 
-    const conflict = await docker.create("c1-novo", { Image: "alpine:3", Env: [], Labels: {}, HostConfig: { RestartPolicy: { Name: "" } } }).catch((e) => e);
+    const conflict = await docker
+      .create("c1-novo", { Image: "alpine:3", Env: [], Labels: {}, HostConfig: { RestartPolicy: { Name: "" } } })
+      .catch((e) => e);
     expect(conflict).toBeInstanceOf(DockerError);
     expect(conflict.status).toBe(409);
 

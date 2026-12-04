@@ -43,12 +43,24 @@ describe("runnerConfigSchema", () => {
   });
 
   test("valida o formato da URL do repositório", () => {
-    for (const repoUrl of ["github.com/acme/app", "http://github.com/acme/app", "https://github.com/acme", "https://github.com/a/b/c"])
-      expect(issues(runnerConfigSchema.safeParse({ ...repoRunner, repoUrl })).repoUrl).toContain("https://github.com/dono/repo");
+    for (const repoUrl of [
+      "github.com/acme/app",
+      "http://github.com/acme/app",
+      "https://github.com/acme",
+      "https://github.com/a/b/c",
+    ])
+      expect(issues(runnerConfigSchema.safeParse({ ...repoRunner, repoUrl })).repoUrl).toContain(
+        "https://github.com/dono/repo",
+      );
   });
 
   test("normaliza a URL do repositório: tira '/' e '.git' do fim (senão o GitHub responde 404 no registro)", () => {
-    for (const repoUrl of ["https://github.com/acme/app/", "https://github.com/acme/app.git", "https://github.com/acme/app.GIT", "  https://github.com/acme/app//  "])
+    for (const repoUrl of [
+      "https://github.com/acme/app/",
+      "https://github.com/acme/app.git",
+      "https://github.com/acme/app.GIT",
+      "  https://github.com/acme/app//  ",
+    ])
       expect(runnerConfigSchema.parse({ ...repoRunner, repoUrl }).repoUrl).toBe("https://github.com/acme/app");
     expect(normalizeRepoUrl("https://github.com/acme/app.git/")).toBe("https://github.com/acme/app");
     expect(normalizeRepoUrl("https://github.com/acme/app")).toBe("https://github.com/acme/app");
@@ -86,14 +98,25 @@ describe("runnerConfigSchema", () => {
     expect(env("_x1").success).toBe(true);
     expect(issues(env("1BAD"))["extraEnv.0.key"]).toBe("Nome de variável inválido");
     expect(issues(env("WITH-DASH"))["extraEnv.0.key"]).toBe("Nome de variável inválido");
-    for (const key of ["ACCESS_TOKEN", "REPO_URL", "RUNNER_NAME", "LABELS", "EPHEMERAL", "RUN_AS_ROOT", "DOCKER_HOST", "DOCKER_ANYTHING"])
+    for (const key of [
+      "ACCESS_TOKEN",
+      "REPO_URL",
+      "RUNNER_NAME",
+      "LABELS",
+      "EPHEMERAL",
+      "RUN_AS_ROOT",
+      "DOCKER_HOST",
+      "DOCKER_ANYTHING",
+    ])
       expect(issues(env(key))["extraEnv.0.key"]).toBe("Variável reservada pelo painel");
   });
 
   test("variáveis extras: no máximo 30, valor até 4096 caracteres", () => {
     const many = Array.from({ length: 31 }, (_, i) => ({ key: `V${i}`, value: "" }));
     expect(runnerConfigSchema.safeParse({ ...repoRunner, extraEnv: many }).success).toBe(false);
-    expect(runnerConfigSchema.safeParse({ ...repoRunner, extraEnv: [{ key: "V", value: "x".repeat(4097) }] }).success).toBe(false);
+    expect(
+      runnerConfigSchema.safeParse({ ...repoRunner, extraEnv: [{ key: "V", value: "x".repeat(4097) }] }).success,
+    ).toBe(false);
   });
 
   test("token é opcional no schema (na edição, em branco mantém o atual)", () => {
@@ -143,7 +166,14 @@ describe("schemas de conta", () => {
 describe("schemas de tenant", () => {
   test("criação: slug normalizado e quotas padrão", () => {
     const t = tenantCreateSchema.parse({ name: "Acme", slug: "ACME-01" });
-    expect(t).toEqual({ name: "Acme", slug: "acme-01", maxRunners: 3, maxInstances: 5, instanceCpus: 2, instanceMemoryMb: 4096 });
+    expect(t).toEqual({
+      name: "Acme",
+      slug: "acme-01",
+      maxRunners: 3,
+      maxInstances: 5,
+      instanceCpus: 2,
+      instanceMemoryMb: 4096,
+    });
   });
 
   test("slug: 2 a 31 caracteres, sem começar com '-'", () => {
