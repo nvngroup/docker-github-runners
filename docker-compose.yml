@@ -40,6 +40,11 @@ services:
       - DIND_IMAGE=${DIND_IMAGE:-docker:dind}
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - DOCKER_SOCKET=/var/run/docker.sock
+    # O painel roda como usuário sem privilégio; entra no grupo dono do docker.sock.
+    # Docker Desktop: o socket é root:root (GID 0, o padrão).
+    # Linux: DOCKER_GID=$(getent group docker | cut -d: -f3) no .env.
+    group_add:
+      - "${DOCKER_GID:-0}"
     volumes:
       # Docker Desktop (Windows/macOS) e Linux: o mesmo caminho funciona nos três.
       - /var/run/docker.sock:/var/run/docker.sock

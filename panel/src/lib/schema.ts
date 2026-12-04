@@ -23,6 +23,12 @@ const RESERVED_ENV = new Set([
 
 /* ------------------------------ runners ------------------------------ */
 
+/**
+ * A imagem do runner monta a chamada da API a partir de REPO_URL; um ".git" ou "/" no fim
+ * vira 404 ao pedir o token de registro ("Invalid configuration provided for token").
+ */
+export const normalizeRepoUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
+
 export const runnerConfigSchema = z
   .object({
     /** Nome no painel (único por tenant). */
@@ -32,7 +38,7 @@ export const runnerConfigSchema = z
     scope: z.enum(["repo", "org", "ent"]),
     /** Quantidade de instâncias idênticas (1 a MAX_SCALE). */
     scale: z.number().int().min(1).max(MAX_SCALE, `No máximo ${MAX_SCALE} instâncias`).default(1),
-    repoUrl: z.string().trim().optional(),
+    repoUrl: z.string().transform(normalizeRepoUrl).optional(),
     orgName: z.string().trim().optional(),
     enterpriseName: z.string().trim().optional(),
     /** Em branco na edição = mantém o token atual. */
@@ -64,7 +70,7 @@ export const runnerConfigSchema = z
     };
     if (c.scope === "repo") {
       need("repoUrl", "Informe a URL do repositório");
-      if (c.repoUrl && !/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/?$/.test(c.repoUrl))
+      if (c.repoUrl && !/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+$/.test(c.repoUrl))
         ctx.addIssue({
           code: "custom",
           path: ["repoUrl"],

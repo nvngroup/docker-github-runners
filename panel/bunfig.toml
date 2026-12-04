@@ -1,0 +1,5 @@
+[test]
+root = "./Test"
+preload = ["./Test/setup.ts"]
+# os testes de integração compartilham banco e Docker falso: um arquivo por vez
+timeout = 30000

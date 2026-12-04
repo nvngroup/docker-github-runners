@@ -4,6 +4,7 @@ import { docker, type ContainerSummary, type CreateContainerBody } from "./docke
 import { HttpError } from "./errors";
 import {
   MAX_SCALE,
+  normalizeRepoUrl,
   runnerConfigSchema,
   type ContainerState,
   type PublicRunnerConfig,
@@ -182,7 +183,8 @@ function buildRunner(row: RunnerRow, spec: Spec, token: string, i: number): Crea
   const n = nameOf(row.id, i);
   const env: Record<string, string> = { ACCESS_TOKEN: token };
 
-  if (spec.scope === "repo") env.REPO_URL = spec.repoUrl!;
+  // normaliza também configs salvas antes de a validação tratar ".git"
+  if (spec.scope === "repo") env.REPO_URL = normalizeRepoUrl(spec.repoUrl!);
   else if (spec.scope === "org") {
     env.RUNNER_SCOPE = "org";
     env.ORG_NAME = spec.orgName!;

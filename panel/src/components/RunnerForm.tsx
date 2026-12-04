@@ -150,7 +150,7 @@ export function RunnerForm({
           <input
             className="input"
             type="password"
-            autoComplete="off"
+            autoComplete="new-password"
             value={v.accessToken}
             onChange={(e) => set("accessToken", e.target.value)}
             placeholder={editing ? "••••••••  (mantido)" : "ghp_…"}
