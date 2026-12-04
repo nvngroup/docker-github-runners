@@ -55,15 +55,12 @@ export const userRoute = (fn: Handler<UserCtx>, status = 200) => run(requireUser
 
 /** Admin da plataforma. */
 export const platformRoute = (fn: Handler<UserCtx>, status = 200) =>
-  run(
-    async () => {
-      const ctx = await requireUser();
-      if (!isPlatformAdmin(ctx.user.role)) throw new HttpError(403, "Acesso restrito ao admin da plataforma");
-      return ctx;
-    },
-    fn,
-    status,
-  );
+  run(async () => platformCtx((await requireUser()).user), fn, status);
+
+function platformCtx(user: SessionUser): UserCtx {
+  if (!isPlatformAdmin(user.role)) throw new HttpError(403, "Acesso restrito ao admin da plataforma");
+  return { user };
+}
 
 /**
  * Usuário de um tenant com o papel mínimo exigido.
@@ -82,24 +79,25 @@ function tenantCtx(user: SessionUser, min: TenantMin): TenantCtx {
 }
 
 /** Mensagem de erro igual à que a rota JSON devolveria (e o mesmo log no servidor). */
-async function errorMessage(err: unknown): Promise<string> {
+export async function errorMessage(err: unknown): Promise<string> {
   const body = (await toResponse(err).json()) as { error?: string };
   return body.error ?? "Erro interno";
 }
 
 /**
- * Stream SSE de um tenant (ver ./sse). A sessão é revalidada a cada ciclo: logout, sessão expirada,
- * usuário removido ou trocado de tenant encerram o stream com `event: unauthorized`.
+ * Stream SSE autenticado (ver ./sse). `guard` vale na abertura (erro → resposta JSON 401/403, como nas rotas)
+ * e é reaplicado a cada ciclo: logout, sessão expirada, usuário desativado, papel rebaixado ou troca de tenant
+ * encerram o stream com `event: unauthorized`.
  */
-export async function tenantStream(
+async function sessionStream<C extends UserCtx>(
   req: Request,
-  min: TenantMin,
-  load: (ctx: TenantCtx) => Promise<unknown>,
+  guard: (user: SessionUser) => C,
+  load: (ctx: C) => Promise<unknown>,
   intervalMs?: number,
 ): Promise<Response> {
-  let first: TenantCtx;
+  let first: C;
   try {
-    first = tenantCtx((await requireUser()).user, min);
+    first = guard((await requireUser()).user);
   } catch (err) {
     return toResponse(err);
   }
@@ -110,8 +108,26 @@ export async function tenantStream(
     describeError: errorMessage,
     tick: async () => {
       const user = await sessionFromToken(token);
-      if (!user || user.tenantId !== first.tenantId) return null;
-      return load(tenantCtx(user, min));
+      if (!user || user.tenantId !== first.user.tenantId) return null;
+      let ctx: C;
+      try {
+        ctx = guard(user);
+      } catch {
+        return null;
+      }
+      return load(ctx);
     },
   });
 }
+
+/** Stream SSE de um tenant (mesmas regras de `tenantRoute`). */
+export const tenantStream = (
+  req: Request,
+  min: TenantMin,
+  load: (ctx: TenantCtx) => Promise<unknown>,
+  intervalMs?: number,
+) => sessionStream(req, (u) => tenantCtx(u, min), load, intervalMs);
+
+/** Stream SSE do admin da plataforma (mesmas regras de `platformRoute`). */
+export const platformStream = (req: Request, load: (ctx: UserCtx) => Promise<unknown>, intervalMs?: number) =>
+  sessionStream(req, platformCtx, load, intervalMs);

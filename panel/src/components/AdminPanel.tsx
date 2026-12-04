@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { api, inviteLink } from "@/lib/client";
+import { useEventStream } from "@/lib/useEventStream";
 import type { AdminRunnerView, LegacyView } from "@/lib/runners";
 import type { RunnerAction, TenantView } from "@/lib/schema";
 import { runnerStyle } from "./Dashboard";
@@ -9,6 +10,13 @@ import { TeamManager } from "./TeamManager";
 import { ErrorBox, Field, LinkModal, Modal } from "./ui";
 
 type Tab = "tenants" | "runners" | "legacy";
+
+type AdminSnapshot = {
+  tenants: TenantView[];
+  runners: AdminRunnerView[];
+  legacy: LegacyView[];
+  runnersError: string | null;
+};
 
 export function AdminPanel({ meId }: { meId: string }) {
   const [tab, setTab] = useState<Tab>("tenants");
@@ -35,11 +43,20 @@ export function AdminPanel({ meId }: { meId: string }) {
     if (l.ok) setLegacy(l.data);
   }, []);
 
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
-  }, [load]);
+  // Tempo real via SSE (/api/admin/stream). Erros do stream ficam à parte para não apagar o erro de uma ação.
+  const [streamError, setStreamError] = useState("");
+  useEventStream<AdminSnapshot>("/api/admin/stream", {
+    onSnapshot: (d) => {
+      setTenants(d.tenants);
+      // Docker fora do ar: mantém a última lista de runners e mostra o erro; tenants seguem atualizando
+      if (d.runnersError === null) {
+        setRunners(d.runners);
+        setLegacy(d.legacy);
+      }
+      setStreamError(d.runnersError ?? "");
+    },
+    onError: setStreamError,
+  });
 
   async function run(key: string, fn: () => Promise<{ ok: boolean; error?: string }>) {
     setBusy(key);
@@ -81,9 +98,9 @@ export function AdminPanel({ meId }: { meId: string }) {
         ))}
       </div>
 
-      {error && (
+      {(error || streamError) && (
         <div className="mb-4">
-          <ErrorBox>{error}</ErrorBox>
+          <ErrorBox>{error || streamError}</ErrorBox>
         </div>
       )}
 

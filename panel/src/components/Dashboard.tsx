@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import { canWriteRunners } from "@/lib/permissions";
+import { useEventStream } from "@/lib/useEventStream";
 import type {
   ContainerState,
   InstanceView,
@@ -112,46 +113,25 @@ export function Dashboard({ role }: { role: Role }) {
     }
   }, []);
 
-  // Tempo real via SSE (/api/stream): o servidor envia { runners, meta } sempre que algo muda.
   useEffect(() => {
     mounted.current = true;
-    let es: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-
-    const connect = () => {
-      es = new EventSource("/api/stream");
-      es.addEventListener("snapshot", (e) => {
-        const d = JSON.parse((e as MessageEvent<string>).data) as { runners: RunnerView[]; meta: Meta };
-        setRunners(d.runners);
-        setMeta(d.meta);
-        setError("");
-      });
-      es.addEventListener("fail", (e) => {
-        setError((JSON.parse((e as MessageEvent<string>).data) as { error: string }).error);
-        setRunners((prev) => prev ?? []);
-      });
-      es.addEventListener("unauthorized", () => {
-        es?.close();
-        window.location.href = "/login";
-      });
-      // Queda de rede: o EventSource reconecta sozinho. CLOSED = o servidor recusou (401, 503…): decide aqui.
-      es.onerror = async () => {
-        if (es?.readyState !== EventSource.CLOSED || !mounted.current) return;
-        const me = await api("GET", "/api/auth/me").catch(() => null); // 401: o api() já leva ao login
-        if (me?.status === 401 || !mounted.current) return;
-        setRunners((prev) => prev ?? []);
-        setError("Sem conexão com o servidor. Tentando reconectar…");
-        retry = setTimeout(connect, 5000);
-      };
-    };
-
-    connect();
     return () => {
       mounted.current = false;
-      clearTimeout(retry);
-      es?.close();
     };
   }, []);
+
+  // Tempo real via SSE (/api/stream): o servidor envia { runners, meta } sempre que algo muda.
+  useEventStream<{ runners: RunnerView[]; meta: Meta }>("/api/stream", {
+    onSnapshot: (d) => {
+      setRunners(d.runners);
+      setMeta(d.meta);
+      setError("");
+    },
+    onError: (message) => {
+      setError(message);
+      setRunners((prev) => prev ?? []);
+    },
+  });
 
   async function call(name: string, run: () => Promise<{ ok: boolean; error?: string }>) {
     setBusy((b) => ({ ...b, [name]: true }));
