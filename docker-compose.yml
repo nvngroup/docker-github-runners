@@ -45,32 +45,18 @@ services:
       # Docker Desktop (Windows/macOS) e Linux: o mesmo caminho funciona nos três.
       - /var/run/docker.sock:/var/run/docker.sock
 
-  # Runner para a Organização (Atende todos os repositórios da Org)
-  org-runner:
-    image: myoung34/github-runner:latest
-    restart: always
+  # =========================================
+  # CLOUDFLARED (Túnel para Code-Server)
+  # =========================================
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    container_name: nvnplus-cloudflared
     environment:
-      - ACCESS_TOKEN=${GITHUB_PAT}
-      - RUNNER_SCOPE=org
-      - ORG_NAME=${ORG_NAME}
-      - RUNNER_NAME_PREFIX=${ORG_RUNNER_NAME}
-      - LABELS=docker,linux,x64,org-runner
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-
-  # Runner para um repositório pessoal específico
-  personal-runner:
-    image: myoung34/github-runner:latest
-    restart: always
-    environment:
-      - ACCESS_TOKEN=${GITHUB_PAT}
-      - REPO_URL=${PERSONAL_REPO_URL}
-      - RUNNER_NAME_PREFIX=${PERSONAL_RUNNER_NAME}
-      - LABELS=docker,linux,x64,personal-runner
-      - RUNNER_WORKDIR=/tmp/github-runner/personal
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /tmp/github-runner/personal:/tmp/github-runner/personal
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    # Usa o token do Cloudflare (ver README) para executar o túnel e rotear
+    # para o serviço code-server na rede interna.
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    restart: unless-stopped
 
 volumes:
   panel-db:
