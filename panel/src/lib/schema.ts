@@ -3,7 +3,7 @@ import { z } from "zod";
 const envKey = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Máximo de instâncias (containers) por runner. */
-export const MAX_SCALE = 5;
+export const MAX_SCALE = 10;
 
 /** Variáveis que o painel define; o tenant não pode sobrescrevê-las. */
 const RESERVED_ENV = new Set([
@@ -41,17 +41,8 @@ export const runnerConfigSchema = z
     labels: z.string().trim().default(""),
     runnerGroup: z.string().trim().optional(),
     ephemeral: z.boolean().default(false),
-    /**
-     * dind: cada instância tem seu próprio daemon Docker isolado (jobs com Docker, sem tocar no host).
-     * none: o runner não tem Docker.
-     */
-    docker: z.enum(["dind", "none"]).default("dind"),
-    /** Precisa estar na lista de imagens permitidas pela plataforma (ALLOWED_RUNNER_IMAGES). */
-    image: z
-      .string()
-      .trim()
-      .regex(/^[a-zA-Z0-9][a-zA-Z0-9._\-/:@]*$/, "Nome de imagem inválido")
-      .optional(),
+    /** Sempre dind: cada instância tem seu próprio daemon Docker isolado (jobs com Docker, sem tocar no host). */
+    docker: z.literal("dind").default("dind"),
     restartPolicy: z.enum(["no", "unless-stopped", "always", "on-failure"]).default("unless-stopped"),
     extraEnv: z
       .array(
@@ -88,7 +79,11 @@ export type RunnerConfig = z.infer<typeof runnerConfigSchema>;
 export type RunnerConfigInput = z.input<typeof runnerConfigSchema>;
 
 /** O que o painel devolve ao navegador: nunca contém o token. */
-export type PublicRunnerConfig = Omit<RunnerConfig, "accessToken" | "image"> & { image: string };
+export type PublicRunnerConfig = Omit<RunnerConfig, "accessToken" | "docker"> & {
+  /** "none" só aparece em runners antigos, criados antes de o dind virar obrigatório. */
+  docker: "dind" | "none";
+  image: string;
+};
 
 export type ContainerState =
   | "running"

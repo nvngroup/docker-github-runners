@@ -41,13 +41,8 @@ const DIND_PORT = 2375;
 
 const dindImage = () => process.env.DIND_IMAGE?.trim() || "docker:dind";
 
-export function allowedImages(): string[] {
-  const list = (process.env.ALLOWED_RUNNER_IMAGES ?? "myoung34/github-runner:latest")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return list.length ? list : ["myoung34/github-runner:latest"];
-}
+/** Todos os runners usam esta imagem; o tenant não escolhe. */
+const RUNNER_IMAGE = "myoung34/github-runner:latest";
 
 /* ------------------------------ tipos internos ------------------------------ */
 
@@ -162,19 +157,10 @@ export async function tenantUsage(tenantId: string) {
   };
 }
 
-function resolveImage(requested: string | undefined, current?: string): string {
-  const allowed = allowedImages();
-  const image = requested || current || allowed[0];
-  if (image !== current && !allowed.includes(image))
-    throw new HttpError(422, "Imagem não permitida", {
-      image: `Permitidas: ${allowed.join(", ")}`,
-    });
-  return image;
-}
-
-function toSpec(config: RunnerConfig, image: string): Spec {
+/** Imagem e Docker-in-Docker são fixos pela plataforma. */
+function toSpec(config: RunnerConfig): Spec {
   const { accessToken: _token, scale: _scale, ...spec } = config;
-  return { ...spec, image };
+  return { ...spec, docker: "dind", image: RUNNER_IMAGE };
 }
 
 /* ------------------------------ montagem dos containers ------------------------------ */
@@ -412,17 +398,10 @@ export async function getRunner(tenantId: string, name: string): Promise<RunnerV
   return toView(row, await foundOf(row.id));
 }
 
-export async function runnerLogs(
-  tenantId: string,
-  name: string,
-  instance: number,
-  tail = 300,
-  source: "runner" | "dind" = "runner",
-): Promise<string> {
+export async function runnerLogs(tenantId: string, name: string, instance: number, tail = 300): Promise<string> {
   const row = await requireRow(tenantId, name);
-  const f = (await foundOf(row.id)).get(instance);
-  const c = source === "dind" ? f?.dind : f?.runner;
-  if (!c) throw new HttpError(404, `Instância ${instance} (${source}) não encontrada`);
+  const c = (await foundOf(row.id)).get(instance)?.runner;
+  if (!c) throw new HttpError(404, `Instância ${instance} não encontrada`);
   return docker.logs(c.Id, tail);
 }
 
@@ -442,7 +421,7 @@ async function assertQuota(tenantId: string, tenant: Tenant, opts: { newRunner: 
 export async function createRunner(tenantId: string, userId: string | null, config: RunnerConfig): Promise<RunnerView> {
   if (!config.accessToken) throw new HttpError(422, "Informe o token de acesso (PAT)", { accessToken: "Obrigatório" });
   const tenant = await getTenant(tenantId);
-  const spec = toSpec(config, resolveImage(config.image));
+  const spec = toSpec(config);
 
   const sql = db();
   // o nome repetido é o erro mais útil: vem antes da quota
@@ -482,7 +461,7 @@ export async function updateRunner(tenantId: string, name: string, config: Runne
   const tenant = await getTenant(tenantId);
 
   const token = config.accessToken || decryptSecret(row.token_enc);
-  const spec = toSpec(config, resolveImage(config.image, row.config.image));
+  const spec = toSpec(config);
   await assertQuota(tenantId, tenant, { newRunner: false, instancesDelta: config.scale - row.scale });
 
   const sql = db();
@@ -636,13 +615,12 @@ export async function adoptLegacy(name: string, tenantId: string, userId: string
     ...group.old,
     accessToken: token,
     scale: Math.min(group.containers.length, MAX_SCALE),
-    docker: group.old.mountDockerSock === false ? "none" : "dind",
   });
   if (!parsed.success) throw new HttpError(422, "Config do runner legado inválida: " + parsed.error.issues[0]?.message);
 
   const tenant = await getTenant(tenantId);
   const cfg = parsed.data;
-  const spec = toSpec(cfg, cfg.image || allowedImages()[0]);
+  const spec = toSpec(cfg);
   await assertQuota(tenantId, tenant, { newRunner: true, instancesDelta: cfg.scale });
 
   const sql = db();

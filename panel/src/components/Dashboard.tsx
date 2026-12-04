@@ -24,7 +24,6 @@ const SCOPE_LABEL = { repo: "Repositório", org: "Organização", ent: "Enterpri
 
 export type Meta = {
   maxScale: number;
-  images: string[];
   quota: {
     limits: { maxRunners: number; maxInstances: number; instanceCpus: number; instanceMemoryMb: number };
     usage: { runners: number; instances: number };
@@ -161,12 +160,11 @@ export function Dashboard({ role }: { role: Role }) {
                     <p className="mt-1 truncate text-sm text-zinc-400">
                       {SCOPE_LABEL[r.config.scope]} · {target(r)}
                     </p>
-                    <p className="mt-0.5 truncate text-xs text-zinc-500">
-                      {r.config.image}
-                      {r.config.labels ? ` · ${r.config.labels}` : ""}
-                      {r.config.ephemeral ? " · efêmero" : ""}
-                      {r.config.docker === "dind" ? " · Docker isolado" : " · sem Docker"}
-                    </p>
+                    {(r.config.labels || r.config.ephemeral) && (
+                      <p className="mt-0.5 truncate text-xs text-zinc-500">
+                        {[r.config.labels, r.config.ephemeral && "efêmero"].filter(Boolean).join(" · ")}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">

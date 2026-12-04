@@ -35,7 +35,7 @@ Os runners **não montam o `docker.sock` do host**. Cada instância é um conjun
 - **Rede privada** por instância (`gh-net-…`): um runner só alcança o próprio dind, nunca o de outro tenant (nem de outra instância).
 - **Volume de trabalho** próprio (`gh-work-…`), compartilhado só entre o runner e o dind da instância.
 - **Limites de CPU e memória** por instância (definidos pelo admin em cada tenant), aplicados ao dind, onde os jobs executam.
-- O tenant **não escolhe** pastas do host, imagens arbitrárias nem variáveis reservadas (`ACCESS_TOKEN`, `DOCKER_*`…). As imagens de runner vêm de `ALLOWED_RUNNER_IMAGES`.
+- O tenant **não escolhe** pastas do host, imagens arbitrárias nem variáveis reservadas (`ACCESS_TOKEN`, `DOCKER_*`…). Todo runner usa a imagem `myoung34/github-runner:latest` com Docker-in-Docker isolado.
 - Toda rota deriva o tenant da **sessão**, nunca da requisição: pedir o runner de outro tenant devolve 404.
 
 > O dind é privilegiado (necessário para rodar Docker dentro de um container). Ele isola os tenants entre si e do socket do host, mas não é uma fronteira tão forte quanto uma VM por tenant: use o painel com tenants em que você confia minimamente, ou rode-o numa máquina dedicada.

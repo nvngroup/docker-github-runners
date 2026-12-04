@@ -20,8 +20,6 @@ const DEFAULTS = {
   labels: "docker,linux,x64",
   runnerGroup: "",
   ephemeral: false,
-  docker: "dind" as "dind" | "none",
-  image: "",
   restartPolicy: "unless-stopped" as "no" | "unless-stopped" | "always" | "on-failure",
   extraEnv: [] as { key: string; value: string }[],
 };
@@ -40,10 +38,15 @@ export function RunnerForm({
   const editing = Boolean(runner);
   const [v, setV] = useState({
     ...DEFAULTS,
-    image: meta.images[0] ?? "",
     ...(runner?.config
       ? {
-          ...runner.config,
+          name: runner.config.name,
+          scope: runner.config.scope,
+          scale: runner.config.scale,
+          labels: runner.config.labels,
+          ephemeral: runner.config.ephemeral,
+          restartPolicy: runner.config.restartPolicy,
+          extraEnv: runner.config.extraEnv,
           repoUrl: runner.config.repoUrl ?? "",
           orgName: runner.config.orgName ?? "",
           enterpriseName: runner.config.enterpriseName ?? "",
@@ -164,21 +167,6 @@ export function RunnerForm({
           </Field>
           <Field label="Grupo (RUNNER_GROUP)" error={fields.runnerGroup}>
             <input className="input" value={v.runnerGroup} onChange={(e) => set("runnerGroup", e.target.value)} />
-          </Field>
-          <Field label="Docker nos jobs" hint="Isolado: cada instância tem o próprio daemon Docker, sem acesso ao host" error={fields.docker}>
-            <select className="input" value={v.docker} onChange={(e) => set("docker", e.target.value as typeof v.docker)}>
-              <option value="dind">Isolado (Docker-in-Docker)</option>
-              <option value="none">Sem Docker</option>
-            </select>
-          </Field>
-          <Field label="Imagem" hint="Lista definida pelo administrador da plataforma" error={fields.image}>
-            <select className="input" value={v.image} onChange={(e) => set("image", e.target.value)}>
-              {[...new Set([...meta.images, v.image].filter(Boolean))].map((img) => (
-                <option key={img} value={img}>
-                  {img}
-                </option>
-              ))}
-            </select>
           </Field>
           <Field label="Política de restart" error={fields.restartPolicy}>
             <select className="input" value={v.restartPolicy} onChange={(e) => set("restartPolicy", e.target.value as typeof v.restartPolicy)}>

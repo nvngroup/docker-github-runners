@@ -14,7 +14,6 @@ export function LogsModal({
   onClose: () => void;
 }) {
   const [instance, setInstance] = useState(initialInstance);
-  const [source, setSource] = useState<"runner" | "dind">("runner");
   const [logs, setLogs] = useState("");
   const [error, setError] = useState("");
   const [follow, setFollow] = useState(true);
@@ -26,7 +25,7 @@ export function LogsModal({
     async function load() {
       const res = await api<{ logs: string }>(
         "GET",
-        `/api/runners/${encodeURIComponent(runner.name)}/logs?tail=500&instance=${instance}&source=${source}`,
+        `/api/runners/${encodeURIComponent(runner.name)}/logs?tail=500&instance=${instance}`,
       );
       if (!alive) return;
       if (res.ok) {
@@ -40,7 +39,7 @@ export function LogsModal({
       alive = false;
       clearInterval(t);
     };
-  }, [runner.name, instance, source]);
+  }, [runner.name, instance]);
 
   useEffect(() => {
     if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -62,12 +61,6 @@ export function LogsModal({
                     Instância #{i.index}
                   </option>
                 ))}
-              </select>
-            )}
-            {runner.config.docker === "dind" && (
-              <select className="input w-auto!" value={source} onChange={(e) => setSource(e.target.value as typeof source)}>
-                <option value="runner">Runner</option>
-                <option value="dind">Docker da instância</option>
               </select>
             )}
             <label className="flex items-center gap-1.5 text-sm text-zinc-400">

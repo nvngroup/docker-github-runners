@@ -88,6 +88,10 @@ const MIGRATIONS: string[] = [
   );
   create index audit_log_tenant_idx on audit_log (tenant_id, at desc);
   `,
+  /* 2 */ `
+  alter table runners drop constraint if exists runners_scale_check;
+  alter table runners add constraint runners_scale_check check (scale between 1 and 10);
+  `,
 ];
 
 export async function migrate() {

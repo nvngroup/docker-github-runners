@@ -18,9 +18,13 @@ export async function audit(actor: SessionUser | null, action: string, target?: 
   }
 }
 
+/** Atividade do tenant, sem as ações do admin da plataforma (ex.: criar o tenant, convidar o owner). */
 export async function listAudit(tenantId: string, limit = 50) {
-  const rows = await db()`select at, user_email, action, target from audit_log
-                          where tenant_id = ${tenantId} order by at desc limit ${limit}`;
+  const rows = await db()`select a.at, a.user_email, a.action, a.target from audit_log a
+                          left join users u on u.id = a.user_id
+                          where a.tenant_id = ${tenantId}
+                            and coalesce(u.role, '') <> 'platform_admin'
+                          order by a.at desc limit ${limit}`;
   return rows.map((r) => ({
     at: (r.at as Date).toISOString(),
     user: r.user_email as string | null,
