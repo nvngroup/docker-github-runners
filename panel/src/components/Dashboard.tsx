@@ -137,12 +137,8 @@ export function Dashboard({ role }: { role: Role }) {
       // Queda de rede: o EventSource reconecta sozinho. CLOSED = o servidor recusou (401, 503…): decide aqui.
       es.onerror = async () => {
         if (es?.readyState !== EventSource.CLOSED || !mounted.current) return;
-        const me = await api("GET", "/api/auth/me");
-        if (me.status === 401) {
-          window.location.href = "/login";
-          return;
-        }
-        if (!mounted.current) return;
+        const me = await api("GET", "/api/auth/me").catch(() => null); // 401: o api() já leva ao login
+        if (me?.status === 401 || !mounted.current) return;
         setRunners((prev) => prev ?? []);
         setError("Sem conexão com o servidor. Tentando reconectar…");
         retry = setTimeout(connect, 5000);
