@@ -30,8 +30,11 @@ export function toResponse(err: unknown) {
       { status: 422 },
     );
   if (err instanceof DockerError) {
-    const code = [404, 409, 422].includes(err.status) ? err.status : 502;
-    return NextResponse.json({ error: err.message }, { status: code });
+    if ([404, 409, 422].includes(err.status)) return NextResponse.json({ error: err.message }, { status: err.status });
+    // Falha do Docker (socket, daemon, pull...): registra no log e responde 503.
+    // Não usar 502/504: a Cloudflare troca o corpo por uma página de erro dela e a mensagem se perde.
+    console.error(`[docker] ${err.status}: ${err.message}`);
+    return NextResponse.json({ error: err.message }, { status: 503 });
   }
   if (err instanceof HttpError)
     return NextResponse.json({ error: err.message, fields: err.fields }, { status: err.status });
