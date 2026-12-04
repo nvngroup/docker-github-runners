@@ -7,6 +7,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "lint:ci": "biome ci .",
     "test": "bun test",
     "test:unit": "bun test Test/unit"
   },
@@ -18,6 +21,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",

@@ -116,7 +116,7 @@ jobs:
 
   build:
     name: Build (Next.js)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, docker]
     timeout-minutes: 15
     needs: test
     steps:
