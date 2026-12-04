@@ -1,8 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/client";
 import type { RunnerView } from "@/lib/schema";
+import { useEventStream } from "@/lib/useEventStream";
+
+/** O follow pode rodar por horas: guarda só o fim do texto para a aba não crescer sem limite. */
+const MAX_CHARS = 512 * 1024;
+function keepTail(text: string) {
+  if (text.length <= MAX_CHARS) return text;
+  const cut = text.indexOf("\n", text.length - MAX_CHARS);
+  return text.slice(cut === -1 ? text.length - MAX_CHARS : cut + 1);
+}
+
+const STATE_LABEL: Record<string, string> = {
+  stopped: "container parado — aguardando ser ligado",
+  paused: "container pausado",
+  restarting: "reiniciando…",
+  created: "container criado, ainda não ligado",
+  missing: "instância sem container",
+  dead: "container com erro",
+};
 
 export function LogsModal({
   runner,
@@ -15,31 +32,23 @@ export function LogsModal({
 }) {
   const [instance, setInstance] = useState(initialInstance);
   const [logs, setLogs] = useState("");
+  const [state, setState] = useState("");
   const [error, setError] = useState("");
   const [follow, setFollow] = useState(true);
   const box = useRef<HTMLPreElement>(null);
 
-  useEffect(() => {
-    let alive = true;
-    setLogs("");
-    async function load() {
-      const res = await api<{ logs: string }>(
-        "GET",
-        `/api/runners/${encodeURIComponent(runner.name)}/logs?tail=500&instance=${instance}`,
-      );
-      if (!alive) return;
-      if (res.ok) {
-        setLogs(res.data.logs);
+  // Tempo real via SSE: `docker logs --follow` no servidor; só o texto novo trafega.
+  useEventStream(`/api/runners/${encodeURIComponent(runner.name)}/logs/stream?tail=500&instance=${instance}`, {
+    events: {
+      state: (d) => setState((d as { state: string }).state),
+      reset: () => {
+        setLogs("");
         setError("");
-      } else setError(res.error ?? "Falha ao ler logs");
-    }
-    load();
-    const t = setInterval(load, 3000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, [runner.name, instance]);
+      },
+      append: (d) => setLogs((prev) => keepTail(prev + (d as { text: string }).text)),
+    },
+    onError: setError,
+  });
 
   useEffect(() => {
     if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -52,7 +61,12 @@ export function LogsModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
-          <h2 className="font-medium">Logs · {runner.name}</h2>
+          <h2 className="font-medium">
+            Logs · {runner.name}
+            {STATE_LABEL[state] && (
+              <span className="ml-2 text-xs font-normal text-amber-400">{STATE_LABEL[state]}</span>
+            )}
+          </h2>
           <div className="flex flex-wrap items-center gap-3">
             {runner.instances.length > 1 && (
               <select className="input w-auto!" value={instance} onChange={(e) => setInstance(Number(e.target.value))}>

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import { canWriteRunners } from "@/lib/permissions";
-import { useEventStream } from "@/lib/useEventStream";
 import type {
   ContainerState,
   InstanceView,
@@ -13,6 +12,7 @@ import type {
   RunnerState,
   RunnerView,
 } from "@/lib/schema";
+import { useEventStream } from "@/lib/useEventStream";
 import { LogsModal } from "./LogsModal";
 import { RunnerForm } from "./RunnerForm";
 import { ErrorBox } from "./ui";

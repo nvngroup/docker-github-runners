@@ -2,9 +2,9 @@
 
 import { useCallback, useState } from "react";
 import { api, inviteLink } from "@/lib/client";
-import { useEventStream } from "@/lib/useEventStream";
 import type { AdminRunnerView, LegacyView } from "@/lib/runners";
 import type { RunnerAction, TenantView } from "@/lib/schema";
+import { useEventStream } from "@/lib/useEventStream";
 import { runnerStyle } from "./Dashboard";
 import { TeamManager } from "./TeamManager";
 import { ErrorBox, Field, LinkModal, Modal } from "./ui";

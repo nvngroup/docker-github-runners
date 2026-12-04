@@ -5,7 +5,7 @@ import { getSession, SESSION_COOKIE, type SessionUser, sessionFromToken } from "
 import { DockerError } from "./docker";
 import { HttpError } from "./errors";
 import { canManageTeam, canWriteRunners, isPlatformAdmin } from "./permissions";
-import { sseResponse } from "./sse";
+import { type SseChannel, sseChannel, sseResponse } from "./sse";
 
 export type UserCtx = { user: SessionUser };
 export type TenantCtx = { user: SessionUser; tenantId: string };
@@ -95,6 +95,21 @@ async function sessionStream<C extends UserCtx>(
   load: (ctx: C) => Promise<unknown>,
   intervalMs?: number,
 ): Promise<Response> {
+  const s = await openSession(guard);
+  if (s instanceof Response) return s;
+  return sseResponse({
+    signal: req.signal,
+    intervalMs,
+    describeError: errorMessage,
+    tick: async () => {
+      const ctx = await s.recheck();
+      return ctx ? load(ctx) : null;
+    },
+  });
+}
+
+/** Sessão na abertura do stream (erro → resposta JSON) + revalidação: null se não vale mais. */
+async function openSession<C extends UserCtx>(guard: (user: SessionUser) => C) {
   let first: C;
   try {
     first = guard((await requireUser()).user);
@@ -102,22 +117,49 @@ async function sessionStream<C extends UserCtx>(
     return toResponse(err);
   }
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  return sseResponse({
-    signal: req.signal,
-    intervalMs,
-    describeError: errorMessage,
-    tick: async () => {
-      const user = await sessionFromToken(token);
-      if (!user || user.tenantId !== first.user.tenantId) return null;
-      let ctx: C;
+  const recheck = async (): Promise<C | null> => {
+    const user = await sessionFromToken(token);
+    if (!user || user.tenantId !== first.user.tenantId) return null;
+    try {
+      return guard(user);
+    } catch {
+      return null;
+    }
+  };
+  return { first, recheck };
+}
+
+/**
+ * Canal SSE de um tenant para streams contínuos (ex.: logs em follow), em que `run` escreve quando há dado.
+ * A sessão é revalidada a cada `recheckMs`; se cair, envia `event: unauthorized` e fecha.
+ * Erro em `run` vira `event: fail` com `{ error }` e fecha.
+ */
+export async function tenantChannel(
+  req: Request,
+  min: TenantMin,
+  run: (ctx: TenantCtx, ch: SseChannel) => Promise<void>,
+  recheckMs = 15_000,
+): Promise<Response> {
+  const s = await openSession((u) => tenantCtx(u, min));
+  if (s instanceof Response) return s;
+  return sseChannel(
+    { signal: req.signal },
+    async (ch) => {
+      const timer = setInterval(async () => {
+        const ok = await s.recheck().catch(() => s.first); // banco instável: não derruba o stream
+        if (!ok && !ch.closed) {
+          ch.send("unauthorized", {});
+          ch.close();
+        }
+      }, recheckMs);
       try {
-        ctx = guard(user);
-      } catch {
-        return null;
+        await run(s.first, ch);
+      } finally {
+        clearInterval(timer);
       }
-      return load(ctx);
     },
-  });
+    async (err, ch) => ch.send("fail", { error: await errorMessage(err) }),
+  );
 }
 
 /** Stream SSE de um tenant (mesmas regras de `tenantRoute`). */

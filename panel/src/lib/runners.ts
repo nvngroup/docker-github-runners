@@ -455,6 +455,20 @@ export async function runnerLogs(tenantId: string, name: string, instance: numbe
   return docker.logs(c.Id, tail);
 }
 
+/**
+ * Container atual da instância (o Id muda quando ela é recriada numa edição) e seu estado.
+ * null se a instância não tem container; lança 404 se o runner não existe mais.
+ */
+export async function runnerInstance(
+  tenantId: string,
+  name: string,
+  instance: number,
+): Promise<{ id: string; state: ContainerState } | null> {
+  const row = await requireRow(tenantId, name);
+  const c = (await foundOf(row.id)).get(instance)?.runner;
+  return c ? { id: c.Id, state: toContainerState(c.State) } : null;
+}
+
 /* ------------------------------ escrita ------------------------------ */
 
 async function assertQuota(tenantId: string, tenant: Tenant, opts: { newRunner: boolean; instancesDelta: number }) {

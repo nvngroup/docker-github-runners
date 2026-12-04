@@ -48,6 +48,28 @@ export class FakeDocker {
     this.brokenImages.clear();
     this.calls = [];
     this.failures = [];
+    for (const f of this.followers) f.res.end();
+    this.followers.clear();
+  }
+
+  /** Conexões de `logs?follow=true` abertas. */
+  private followers = new Set<{ id: string; res: http.ServerResponse }>();
+
+  /** Nova linha de log no container: entra no histórico e vai para quem está em follow. */
+  emitLog(id: string, line: string) {
+    const c = this.containers.get(id);
+    if (!c) throw new Error(`container ${id} não existe`);
+    c.logs.push(line);
+    for (const f of this.followers) if (f.id === id) f.res.write(encodeLog(c, line));
+  }
+
+  /** Encerra o follow do container (como o Docker faz quando ele para, reinicia ou é removido). */
+  endFollowers(id: string) {
+    for (const f of this.followers) {
+      if (f.id !== id) continue;
+      this.followers.delete(f);
+      f.res.end();
+    }
   }
 
   /** Faz a próxima requisição que casar responder com erro. */
@@ -123,7 +145,7 @@ export class FakeDocker {
       }
 
       try {
-        this.route(method, url, text ? JSON.parse(text) : undefined, send);
+        this.route(method, url, text ? JSON.parse(text) : undefined, send, res);
       } catch (err) {
         send(500, { message: (err as Error).message });
       }
@@ -131,7 +153,7 @@ export class FakeDocker {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private route(method: string, url: URL, body: any, send: Send) {
+  private route(method: string, url: URL, body: any, send: Send, res: http.ServerResponse) {
     const p = url.pathname;
     const q = url.searchParams;
     let m: RegExpMatchArray | null;
@@ -207,17 +229,17 @@ export class FakeDocker {
       const c = this.find(decodeURIComponent(m[1]));
       if (!c) return send(404, { message: "No such container" });
       const tail = Number(q.get("tail")) || c.logs.length;
-      const lines = c.logs.slice(-tail).map((l) => `2026-01-01T00:00:00Z ${l}\n`);
-      if (c.Tty) return send(200, undefined, lines.join(""));
-      // stream multiplexado: [stream, 0, 0, 0, tamanho (uint32 BE)] + payload
-      const frames = lines.map((l) => {
-        const payload = Buffer.from(l, "utf8");
-        const head = Buffer.alloc(8);
-        head.writeUInt8(1, 0);
-        head.writeUInt32BE(payload.length, 4);
-        return Buffer.concat([head, payload]);
-      });
-      return send(200, undefined, Buffer.concat(frames));
+      const body = Buffer.concat(c.logs.slice(-tail).map((l) => encodeLog(c, l)));
+      // follow num container rodando: a conexão fica aberta (emitLog escreve; parar/remover encerra)
+      if (q.get("follow") === "true" && c.State === "running") {
+        res.writeHead(200);
+        res.write(body);
+        const f = { id: c.Id, res };
+        this.followers.add(f);
+        res.on("close", () => this.followers.delete(f));
+        return;
+      }
+      return send(200, undefined, body);
     }
 
     if ((m = p.match(/^\/containers\/([^/]+)\/(start|stop|restart|pause|unpause|rename)$/)) && method === "POST") {
@@ -233,9 +255,11 @@ export class FakeDocker {
           if (c.State === "exited" || c.State === "created") return send(304);
           if (c.State === "paused") return send(409, { message: "cannot stop a paused container" });
           c.State = "exited";
+          this.endFollowers(c.Id);
           break;
         case "restart":
           c.State = "running";
+          this.endFollowers(c.Id);
           break;
         case "pause":
           if (c.State !== "running") return send(409, { message: "container is not running" });
@@ -259,6 +283,7 @@ export class FakeDocker {
       const c = this.find(decodeURIComponent(m[1]));
       if (!c) return send(404, { message: "No such container" });
       this.containers.delete(c.Id);
+      this.endFollowers(c.Id);
       return send(204);
     }
 
@@ -306,3 +331,14 @@ export class FakeDocker {
 }
 
 export const fakeDocker = new FakeDocker();
+
+/** Linha como o Docker manda em `logs?timestamps=true`: crua (TTY) ou num frame multiplexado. */
+function encodeLog(c: FakeContainer, line: string): Buffer {
+  const payload = Buffer.from(`2026-01-01T00:00:00Z ${line}\n`, "utf8");
+  if (c.Tty) return payload;
+  // stream multiplexado: [stream, 0, 0, 0, tamanho (uint32 BE)] + payload
+  const head = Buffer.alloc(8);
+  head.writeUInt8(1, 0);
+  head.writeUInt32BE(payload.length, 4);
+  return Buffer.concat([head, payload]);
+}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { DockerError, docker } from "@/lib/docker";
+import { DockerError, demuxDecoder, docker } from "@/lib/docker";
 import { fakeDocker } from "../support/fake-docker";
 
 /** Cliente da Docker Engine API (src/lib/docker.ts) falando com o Docker falso pelo socket. */
@@ -98,3 +98,61 @@ describe("cliente Docker", () => {
     expect(err).toMatchObject({ status: 500, message: "daemon explodiu" });
   });
 });
+
+describe("logs em follow", () => {
+  const frame = (stream: number, text: string) => {
+    const payload = Buffer.from(text, "utf8");
+    const head = Buffer.alloc(8);
+    head.writeUInt8(stream, 0);
+    head.writeUInt32BE(payload.length, 4);
+    return Buffer.concat([head, payload]);
+  };
+
+  test("demux junta frames que chegam partidos (cabeçalho, payload e UTF-8 no meio)", () => {
+    const out: string[] = [];
+    const decode = demuxDecoder((t) => out.push(t));
+    const all = Buffer.concat([frame(1, "olá "), frame(2, "erro\n"), frame(1, "ação ✓\n")]);
+    // corta em pedaços de 3 bytes: parte cabeçalhos e caracteres multibyte
+    for (let i = 0; i < all.length; i += 3) decode(all.subarray(i, i + 3));
+    expect(out.join("")).toBe("olá erro\nação ✓\n");
+  });
+
+  test("entrega o tail e depois as linhas novas; termina quando o container para", async () => {
+    const c = fakeDocker.seed({ Name: "f", Image: "x", State: "running", logs: ["a", "b", "c"] });
+    const got: string[] = [];
+    const done = docker.followLogs(c.Id, 2, new AbortController().signal, (t) => got.push(t));
+
+    await waitFor(() => got.join("").includes("c\n"));
+    fakeDocker.emitLog(c.Id, "nova linha");
+    await waitFor(() => got.join("").includes("nova linha"));
+    await docker.stop(c.Id);
+    await done; // resolve sozinho: o Docker fechou o stream
+
+    expect(got.join("")).toBe("2026-01-01T00:00:00Z b\n2026-01-01T00:00:00Z c\n2026-01-01T00:00:00Z nova linha\n");
+  });
+
+  test("abortar encerra o follow sem erro", async () => {
+    const c = fakeDocker.seed({ Name: "g", Image: "x", State: "running", logs: ["a"] });
+    const ac = new AbortController();
+    const got: string[] = [];
+    const done = docker.followLogs(c.Id, 10, ac.signal, (t) => got.push(t));
+    await waitFor(() => got.length > 0);
+    ac.abort();
+    await done;
+    expect(got.join("")).toBe("2026-01-01T00:00:00Z a\n");
+  });
+
+  test("container inexistente: DockerError 404", async () => {
+    const err = await docker.followLogs("nao-existe", 10, new AbortController().signal, () => {}).catch((e) => e);
+    expect(err).toBeInstanceOf(DockerError);
+    expect(err.status).toBe(404);
+  });
+});
+
+async function waitFor(cond: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > timeoutMs) throw new Error("condição não atendida a tempo");
+    await Bun.sleep(5);
+  }
+}
