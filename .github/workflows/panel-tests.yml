@@ -31,11 +31,13 @@ env:
 jobs:
   test:
     name: Typecheck e testes
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, docker]
     timeout-minutes: 15
 
     # Banco descartável para os testes de integração (é zerado a cada arquivo de teste).
     # O Docker é simulado pelos próprios testes (Test/support/fake-docker.ts): nada de docker.sock aqui.
+    # Nos runners do painel o Docker é o dind da instância (DOCKER_HOST=tcp://dind:2375): o serviço
+    # sobe lá e a porta é publicada no host "dind", não no localhost do runner.
     services:
       postgres:
         image: postgres:17-alpine
@@ -44,7 +46,8 @@ jobs:
           POSTGRES_PASSWORD: panel
           POSTGRES_DB: panel_test
         ports:
-          - 5432:5432
+          # porta do host escolhida pelo Docker: dois jobs no mesmo daemon não disputam a 5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U panel -d panel_test"
           --health-interval 5s
@@ -71,9 +74,19 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Testes (unitários + integração)
+      - name: Endereço do banco de teste
         env:
-          TEST_DATABASE_URL: postgres://panel:panel@localhost:5432/panel_test
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+        # DOCKER_HOST=tcp://dind:2375 → host "dind"; Docker local (socket) → localhost
+        run: |
+          host=localhost
+          case "${DOCKER_HOST:-}" in
+            tcp://*) host="${DOCKER_HOST#tcp://}"; host="${host%%:*}"; host="${host%%/*}" ;;
+          esac
+          echo "Postgres de teste em $host:$PG_PORT"
+          echo "TEST_DATABASE_URL=postgres://panel:panel@$host:$PG_PORT/panel_test" >> "$GITHUB_ENV"
+
+      - name: Testes (unitários + integração)
         # o Bun não cria a pasta do relatório sozinho
         run: |
           mkdir -p test-results
