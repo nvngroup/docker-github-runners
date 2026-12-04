@@ -1,5 +1,6 @@
 [test]
 root = "./Test"
 preload = ["./Test/setup.ts"]
-# os testes de integração compartilham banco e Docker falso: um arquivo por vez
+# Integração: só roda com TEST_DATABASE_URL (banco descartável; é zerado a cada arquivo).
+# Sem ela, esses testes são pulados e só os unitários rodam.
 timeout = 30000

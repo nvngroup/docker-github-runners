@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-The repository runs self-hosted GitHub Actions runners with Docker Compose. `docker-compose.yml` defines the organization and personal repository runner services; `.env.example` documents required configuration. The optional Next.js management panel lives in `panel/`, with TypeScript source under `panel/src/`, project settings at the panel root, and its Bun lockfile alongside `package.json`. There is no dedicated test directory currently.
+The repository runs self-hosted GitHub Actions runners with Docker Compose. `docker-compose.yml` defines the organization and personal repository runner services; `.env.example` documents required configuration. The optional Next.js management panel lives in `panel/`, with TypeScript source under `panel/src/`, project settings at the panel root, and its Bun lockfile alongside `package.json`. Panel tests live in `panel/Test/`; the CI workflow is in `.github/workflows/`.
 
 ## Build, Test, and Development Commands
 
@@ -10,7 +10,8 @@ The repository runs self-hosted GitHub Actions runners with Docker Compose. `doc
 - `docker compose up -d --scale org-runner=3` starts three organization runner instances.
 - `docker compose logs -f` follows runner logs; `docker compose down` stops the services.
 - For panel development, run `bun install` and `bun run dev` from `panel/`.
-- `bun run build`, `bun run start`, and `bun run typecheck` in `panel/` build, serve, and type-check the panel respectively. No test script is configured.
+- `bun run build`, `bun run start`, and `bun run typecheck` in `panel/` build, serve, and type-check the panel respectively.
+- `bun run test` in `panel/` runs the test suite; `bun run test:unit` runs only the unit tests.
 
 ## Coding Style & Naming Conventions
 
@@ -18,7 +19,7 @@ Keep Compose service and environment names consistent with the existing lowercas
 
 ## Testing Guidelines
 
-There is no automated test framework or coverage requirement in the repository today. For panel changes, run `bun run typecheck` and `bun run build` from `panel/`. For runner configuration changes, review the resulting Compose configuration with `docker compose config` and document any required environment variables in `.env.example`.
+Panel tests use `bun test` and live in `panel/Test/` (`unit/` for pure modules, `integration/` for full API flows, `support/` for helpers and an in-memory fake Docker Engine served on a Unix socket). Integration tests call the real route handlers against Postgres and only run when `TEST_DATABASE_URL` points to a disposable database, because they truncate it; without it they are skipped. Never point it at the real panel database (`DATABASE_URL`). A throwaway database: `docker run -d --rm --name panel-test-db -e POSTGRES_USER=panel -e POSTGRES_PASSWORD=panel -e POSTGRES_DB=panel_test -p 127.0.0.1:55432:5432 postgres:17-alpine`, then `TEST_DATABASE_URL=postgres://panel:panel@127.0.0.1:55432/panel_test bun run test`. The `Painel - testes` workflow (`.github/workflows/panel-tests.yml`) runs typecheck, tests and build on pushes and pull requests that touch `panel/`. For panel changes, run `bun run typecheck`, `bun run test` and `bun run build` from `panel/`. For runner configuration changes, review the resulting Compose configuration with `docker compose config` and document any required environment variables in `.env.example`.
 
 ## Commit & Pull Request Guidelines
 

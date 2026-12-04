@@ -1,1 +1,23 @@
-{}
+{
+  "0": "runners.ts",
+  "1": "package.json",
+  "2": "TeamManager.tsx",
+  "3": "HttpError",
+  "4": "docker.ts",
+  "5": "compilerOptions",
+  "6": "Painel de Runners multi-tenant (`panel/`)",
+  "7": "Repository Guidelines",
+  "8": "panel/AGENTS.md",
+  "9": "postcss.config.mjs",
+  "10": "CLAUDE.md",
+  "11": "api.ts",
+  "12": "accounts.ts",
+  "13": "AppShell.tsx",
+  "14": "schema.ts",
+  "15": "db",
+  "16": "Dashboard.tsx",
+  "17": "AdminPanel.tsx",
+  "18": "api",
+  "19": "client.ts",
+  "20": "bun-env.d.ts"
+}
