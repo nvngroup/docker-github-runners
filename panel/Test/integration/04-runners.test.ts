@@ -193,6 +193,7 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
         RestartPolicy: { Name: "unless-stopped" },
       });
       expect(d.HostConfig.NetworkMode).toMatch(/^gh-net-/);
+      expect(d.HostConfig).toMatchObject({ PidsLimit: 2048, Init: true, MemorySwap: 1024 * 1024 * 1024 });
     });
 
     test("runner: variáveis do GitHub, fala com o próprio dind e NÃO monta o docker.sock do host", async () => {
@@ -214,6 +215,13 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
       const binds = c.runner(1)!.HostConfig.Binds as string[];
       expect(binds.some((b) => b.includes("docker.sock"))).toBe(false);
       expect(c.runner(1)!.HostConfig.Privileged).toBeUndefined();
+      expect(c.runner(1)!.HostConfig).toMatchObject({
+        Memory: 1024 * 1024 * 1024,
+        MemorySwap: 1024 * 1024 * 1024,
+        NanoCpus: 1.5e9,
+        PidsLimit: 2048,
+        Init: true,
+      });
     });
 
     test("nome repetido no mesmo tenant: 409 no campo name", async () => {
@@ -231,6 +239,54 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
       expect(r.status).toBe(422);
       expect(r.body.error).toBe("Limite de 4 instância(s) atingido neste tenant");
       expect(r.body.fields).toEqual({ scale: "Restam 2 instância(s) disponíveis" });
+    });
+
+    test("duas criações simultâneas respeitam a capacidade agregada de todos os tenants", async () => {
+      const previous = process.env.RUNNER_HOST_CPU_BUDGET;
+      process.env.RUNNER_HOST_CPU_BUDGET = "10"; // fixture: 6 já reservados pelo ci, só cabe mais um slot DinD de 4 CPUs
+      const candidates = ["capacity-a", "capacity-b"];
+      try {
+        const result = await Promise.all(
+          candidates.map((name) =>
+            call(runnersRoute.POST, {
+              method: "POST",
+              token: other.ownerToken,
+              body: config({ name, scale: 1, runnerName: name }),
+            }),
+          ),
+        );
+        expect(result.map((r) => r.status).sort()).toEqual([201, 422]);
+        expect(result.find((r) => r.status === 422)?.body.error).toContain("Capacidade");
+      } finally {
+        if (previous === undefined) delete process.env.RUNNER_HOST_CPU_BUDGET;
+        else process.env.RUNNER_HOST_CPU_BUDGET = previous;
+        for (const name of candidates)
+          await call(runnerRoute.DELETE, { method: "DELETE", token: other.ownerToken, params: { name } });
+      }
+    });
+
+    test("runner shell não cria daemon nem anuncia o label docker", async () => {
+      const r = await call(runnersRoute.POST, {
+        method: "POST",
+        token: other.ownerToken,
+        body: config({
+          name: "shell-only",
+          runnerName: "shell-only",
+          docker: "none",
+          labels: "shell,linux,x64",
+          scale: 1,
+        }),
+      });
+      expect(r.status).toBe(201);
+      try {
+        const c = await containers("shell-only");
+        expect(c.all).toHaveLength(1);
+        expect(c.dind(1)).toBeUndefined();
+        expect(env(c.runner(1))).not.toHaveProperty("DOCKER_HOST");
+        expect(env(c.runner(1)).LABELS).toBe("shell,linux,x64");
+      } finally {
+        await call(runnerRoute.DELETE, { method: "DELETE", token: other.ownerToken, params: { name: "shell-only" } });
+      }
     });
 
     test("runner de organização (owner cria), com RUNNER_SCOPE=org", async () => {
@@ -415,6 +471,20 @@ describe.skipIf(!hasDb)("runners do tenant", () => {
       expect(r.status).toBe(422);
       expect(r.body.fields).toEqual({ scale: "Restam 1 instância(s) disponíveis" });
       expect((await containers("ci")).all).toHaveLength(4);
+    });
+
+    test("redução não interrompe instância busy nem altera a escala registrada", async () => {
+      fakeGithub.reset();
+      fakeGithub.runners = [{ name: "ci-2", status: "online", busy: true }];
+      const before = (await containers("ci")).all.map((c) => c.Id).sort();
+      try {
+        const r = await put(config({ scale: 1, accessToken: "" }));
+        expect(r.status).toBe(409);
+        expect((await containers("ci")).all.map((c) => c.Id).sort()).toEqual(before);
+        expect((await db()`select scale from runners where name = 'ci'`)[0].scale).toBe(2);
+      } finally {
+        fakeGithub.reset();
+      }
     });
 
     test("só a escala mudou: remove a instância extra sem recriar as outras", async () => {

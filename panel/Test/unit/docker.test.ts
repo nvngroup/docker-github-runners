@@ -7,8 +7,9 @@ import { fakeDocker } from "../support/fake-docker";
 beforeEach(() => fakeDocker.reset());
 
 describe("cliente Docker", () => {
-  test("ping", async () => {
+  test("ping e capacidade do host", async () => {
     expect(await docker.ping()).toBe(true);
+    expect(await docker.info()).toEqual(fakeDocker.info);
   });
 
   test("pull separa nome e tag (inclusive registry com porta)", async () => {

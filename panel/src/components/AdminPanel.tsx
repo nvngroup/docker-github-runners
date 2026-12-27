@@ -130,7 +130,7 @@ export function AdminPanel({ meId }: { meId: string }) {
                       {t.maxInstances}
                     </p>
                     <p className="mt-0.5 text-xs text-zinc-500">
-                      por instância: {t.instanceCpus} CPU · {t.instanceMemoryMb} MB
+                      por container: {t.instanceCpus} CPU · {t.instanceMemoryMb} MB
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -443,10 +443,10 @@ function TenantForm({
           <Field label="Máx. de instâncias (total)" error={fields.maxInstances}>
             {num("maxInstances")}
           </Field>
-          <Field label="CPUs por instância" error={fields.instanceCpus}>
+          <Field label="CPUs por container" error={fields.instanceCpus}>
             {num("instanceCpus", 0.5)}
           </Field>
-          <Field label="Memória por instância (MB)" error={fields.instanceMemoryMb}>
+          <Field label="Memória por container (MB)" error={fields.instanceMemoryMb}>
             {num("instanceMemoryMb", 256)}
           </Field>
         </fieldset>

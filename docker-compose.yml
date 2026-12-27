@@ -2,6 +2,7 @@ services:
   # Banco do painel (tenants, usuários, runners). Dados no volume panel-db.
   db:
     image: postgres:17-alpine
+    init: true
     restart: unless-stopped
     environment:
       - POSTGRES_USER=panel
@@ -38,6 +39,11 @@ services:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - ADMIN_FORCE_PASSWORD=${ADMIN_FORCE_PASSWORD:-false}
       - DIND_IMAGE=${DIND_IMAGE:-docker:dind}
+      - RUNNER_HOST_CPU_BUDGET=${RUNNER_HOST_CPU_BUDGET:-}
+      - RUNNER_HOST_MEMORY_BUDGET_MB=${RUNNER_HOST_MEMORY_BUDGET_MB:-}
+      - RUNNER_CONTAINER_PIDS_LIMIT=${RUNNER_CONTAINER_PIDS_LIMIT:-2048}
+      - RUNNER_HOST_MIN_AVAILABLE_MEMORY_MB=${RUNNER_HOST_MIN_AVAILABLE_MEMORY_MB:-}
+      - RUNNER_HOST_MAX_TASKS=${RUNNER_HOST_MAX_TASKS:-}
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - DOCKER_SOCKET=/var/run/docker.sock
     # O painel roda como usuário sem privilégio; entra no grupo dono do docker.sock.
@@ -54,6 +60,7 @@ services:
   # =========================================
   cloudflared:
     image: cloudflare/cloudflared:2026.11.2
+    init: true
     container_name: nvnplus-cloudflared
     environment:
       - TUNNEL_TOKEN=${TUNNEL_TOKEN}

@@ -18,7 +18,7 @@ const issues = (r: { success: boolean; error?: { issues: { path: PropertyKey[]; 
   Object.fromEntries((r.error?.issues ?? []).map((i) => [i.path.join("."), i.message]));
 
 describe("runnerConfigSchema", () => {
-  test("aplica os padrões: 1 instância, dind fixo, unless-stopped, sem labels/env", () => {
+  test("aplica os padrões: 1 instância, dind padrão, unless-stopped, sem labels/env", () => {
     const c = runnerConfigSchema.parse(repoRunner);
     expect(c).toMatchObject({
       scale: 1,
@@ -81,9 +81,14 @@ describe("runnerConfigSchema", () => {
     expect(runnerConfigSchema.parse({ ...repoRunner, scale: 10 }).scale).toBe(10);
   });
 
-  test("Docker é sempre dind: qualquer outro modo é rejeitado", () => {
+  test("DinD ou shell sem socket: host rejeitado e shell não anuncia docker", () => {
     expect(runnerConfigSchema.safeParse({ ...repoRunner, docker: "host" }).success).toBe(false);
-    expect(runnerConfigSchema.safeParse({ ...repoRunner, docker: "none" }).success).toBe(false);
+    expect(runnerConfigSchema.safeParse({ ...repoRunner, docker: "none", labels: "shell,linux,x64" }).success).toBe(
+      true,
+    );
+    expect(runnerConfigSchema.safeParse({ ...repoRunner, docker: "none", labels: "Docker,linux,x64" }).success).toBe(
+      false,
+    );
   });
 
   test("rejeita política de reinício desconhecida", () => {

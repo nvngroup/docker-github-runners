@@ -39,6 +39,8 @@ export class FakeDocker {
   private seq = 0;
   private server?: http.Server;
   socket = "";
+  /** Capacidade sintética, não representa o host dos testes. */
+  info = { NCPU: 64, MemTotal: 256 * 1024 ** 3 };
 
   reset() {
     this.containers.clear();
@@ -47,6 +49,7 @@ export class FakeDocker {
     this.images.clear();
     this.brokenImages.clear();
     this.calls = [];
+    this.info = { NCPU: 64, MemTotal: 256 * 1024 ** 3 };
     this.failures = [];
     for (const f of this.followers) f.res.end();
     this.followers.clear();
@@ -159,6 +162,7 @@ export class FakeDocker {
     let m: RegExpMatchArray | null;
 
     if (method === "GET" && p === "/_ping") return send(200, undefined, "OK");
+    if (method === "GET" && p === "/info") return send(200, this.info);
 
     /* ---- containers ---- */
     if (method === "GET" && p === "/containers/json") {
@@ -220,6 +224,7 @@ export class FakeDocker {
           StartedAt: "",
           FinishedAt: "",
           ExitCode: 0,
+          OOMKilled: false,
           Error: "",
         },
       });

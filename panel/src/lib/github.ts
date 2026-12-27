@@ -55,11 +55,15 @@ async function fetchRunners(url: string, token: string): Promise<Map<string, Git
  * Runners registrados no alvo, por nome. Rejeita se o GitHub falhar (token sem permissão, rede…);
  * a falha também fica no cache pelo TTL, para não martelar a API.
  */
-export function listGithubRunners(target: GithubTarget, token: string): Promise<Map<string, GithubRunner>> {
+export function listGithubRunners(
+  target: GithubTarget,
+  token: string,
+  fresh = false,
+): Promise<Map<string, GithubRunner>> {
   const url = endpointOf(target);
   const key = `${url}#${sha256(token).slice(0, 16)}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+  if (!fresh && hit && Date.now() - hit.at < TTL_MS) return hit.value;
   const value = fetchRunners(url, token);
   value.catch(() => {}); // evita "unhandled rejection" enquanto ninguém aguarda
   cache.set(key, { at: Date.now(), value });

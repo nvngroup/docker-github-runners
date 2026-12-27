@@ -1,3 +1,4 @@
+import { assertTenantCapacity, withCapacityLock } from "./capacity";
 import { destroyUserSessions, type SessionUser } from "./auth";
 import { INVITE_TTL_S } from "./constants";
 import { hashPassword, randomToken, sha256, verifyPassword } from "./crypto";
@@ -121,7 +122,13 @@ export async function updateTenant(
   };
   const set = Object.fromEntries(Object.entries(cols).filter(([, v]) => v !== undefined));
   const sql = db();
-  await sql`update tenants set ${sql(set)} where id = ${id}`;
+  await withCapacityLock(async () => {
+    await assertTenantCapacity(id, {
+      ...(patch.instanceCpus !== undefined ? { instanceCpus: patch.instanceCpus } : {}),
+      ...(patch.instanceMemoryMb !== undefined ? { instanceMemoryMb: patch.instanceMemoryMb } : {}),
+    });
+    await sql`update tenants set ${sql(set)} where id = ${id}`;
+  });
 
   if (patch.disabled === true && !before.disabled) {
     // desativar = derrubar sessões e parar os runners (sem apagar nada)
