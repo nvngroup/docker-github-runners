@@ -95,12 +95,14 @@ export type ContainerInspect = {
     StartedAt: string;
     FinishedAt: string;
     ExitCode: number;
+    OOMKilled: boolean;
     Error: string;
   };
 };
 
 export type CreateContainerBody = {
   Image: string;
+  Cmd?: string[];
   Env: string[];
   Labels: Record<string, string>;
   HostConfig: {
@@ -109,6 +111,10 @@ export type CreateContainerBody = {
     NetworkMode?: string;
     /** bytes */
     Memory?: number;
+    MemorySwap?: number;
+    PidsLimit?: number;
+    Init?: boolean;
+    LogConfig?: { Type: string; Config: Record<string, string> };
     /** 1e9 = 1 CPU */
     NanoCpus?: number;
     RestartPolicy: { Name: string; MaximumRetryCount?: number };
@@ -121,6 +127,8 @@ export type CreateContainerBody = {
 const enc = encodeURIComponent;
 
 export const docker = {
+  info: () => json<{ NCPU: number; MemTotal: number }>("GET", "/info"),
+
   ping: () => request("GET", "/_ping").then((r) => r.status === 200),
 
   /** Containers que têm TODOS os labels ("chave" ou "chave=valor"). */

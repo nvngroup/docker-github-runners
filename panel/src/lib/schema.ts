@@ -49,8 +49,8 @@ export const runnerConfigSchema = z
     labels: z.string().trim().default(""),
     runnerGroup: z.string().trim().optional(),
     ephemeral: z.boolean().default(false),
-    /** Sempre dind: cada instância tem seu próprio daemon Docker isolado (jobs com Docker, sem tocar no host). */
-    docker: z.literal("dind").default("dind"),
+    /** DinD para jobs Docker confiáveis; none não fornece daemon nem socket do host. */
+    docker: z.enum(["dind", "none"]).default("dind"),
     restartPolicy: z.enum(["no", "unless-stopped", "always", "on-failure"]).default("unless-stopped"),
     extraEnv: z
       .array(
@@ -70,6 +70,12 @@ export const runnerConfigSchema = z
     const need = (field: "repoUrl" | "orgName" | "enterpriseName", msg: string) => {
       if (!c[field]) ctx.addIssue({ code: "custom", path: [field], message: msg });
     };
+    if (c.docker === "none" && c.labels.split(",").some((label) => label.trim().toLowerCase() === "docker"))
+      ctx.addIssue({
+        code: "custom",
+        path: ["labels"],
+        message: "Um runner sem Docker não pode anunciar o label docker",
+      });
     if (c.scope === "repo") {
       need("repoUrl", "Informe a URL do repositório");
       if (c.repoUrl && !/^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+$/.test(c.repoUrl))
@@ -88,7 +94,6 @@ export type RunnerConfigInput = z.input<typeof runnerConfigSchema>;
 
 /** O que o painel devolve ao navegador: nunca contém o token. */
 export type PublicRunnerConfig = Omit<RunnerConfig, "accessToken" | "docker"> & {
-  /** "none" só aparece em runners antigos, criados antes de o dind virar obrigatório. */
   docker: "dind" | "none";
   image: string;
 };

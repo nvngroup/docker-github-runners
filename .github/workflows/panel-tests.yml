@@ -31,7 +31,8 @@ env:
 jobs:
   test:
     name: Typecheck e testes
-    runs-on: [self-hosted, Linux, X64, docker]
+    # PR público nunca usa a infraestrutura persistente de runners do painel.
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '"ubuntu-24.04"' || '["self-hosted","Linux","X64","docker"]') }}
     timeout-minutes: 15
 
     # Banco descartável para os testes de integração (é zerado a cada arquivo de teste).
@@ -116,7 +117,8 @@ jobs:
 
   build:
     name: Build (Next.js)
-    runs-on: [self-hosted, Linux, X64, docker]
+    # PR público nunca usa a infraestrutura persistente de runners do painel.
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '"ubuntu-24.04"' || '["self-hosted","Linux","X64","docker"]') }}
     timeout-minutes: 15
     needs: test
     steps:

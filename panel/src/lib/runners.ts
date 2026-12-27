@@ -1,3 +1,4 @@
+import { assertRunnerCapacity, assertStartCapacity, resourceLimits, withCapacityLock } from "./capacity";
 import { decryptSecret, encryptSecret, sha256 } from "./crypto";
 import { db } from "./db";
 import { type ContainerSummary, type CreateContainerBody, docker } from "./docker";
@@ -175,7 +176,7 @@ export async function tenantUsage(tenantId: string) {
 /** Imagem e Docker-in-Docker são fixos pela plataforma. */
 function toSpec(config: RunnerConfig): Spec {
   const { accessToken: _token, scale: _scale, ...spec } = config;
-  return { ...spec, docker: "dind", image: RUNNER_IMAGE };
+  return { ...spec, image: RUNNER_IMAGE };
 }
 
 /* ------------------------------ montagem dos containers ------------------------------ */
@@ -190,10 +191,11 @@ function baseLabels(row: RunnerRow, i: number, role: "runner" | "dind"): Record<
   };
 }
 
-const runnerSpecHash = (spec: Spec, token: string) => hash([spec, sha256(token)]);
-const dindSpecHash = (tenant: Tenant) => hash([dindImage(), tenant.instanceCpus, tenant.instanceMemoryMb]);
+const runnerSpecHash = (spec: Spec, token: string, tenant: Tenant) =>
+  hash([spec, sha256(token), resourceLimits(tenant)]);
+const dindSpecHash = (tenant: Tenant) => hash([dindImage(), resourceLimits(tenant), "init-log-v2"]);
 
-function buildRunner(row: RunnerRow, spec: Spec, token: string, i: number): CreateContainerBody {
+function buildRunner(row: RunnerRow, spec: Spec, token: string, tenant: Tenant, i: number): CreateContainerBody {
   const n = nameOf(row.id, i);
   const env: Record<string, string> = { ACCESS_TOKEN: token };
 
@@ -219,8 +221,9 @@ function buildRunner(row: RunnerRow, spec: Spec, token: string, i: number): Crea
   return {
     Image: spec.image,
     Env: Object.entries(env).map(([k, v]) => `${k}=${v}`),
-    Labels: { ...baseLabels(row, i, "runner"), [L.spec]: runnerSpecHash(spec, token) },
+    Labels: { ...baseLabels(row, i, "runner"), [L.spec]: runnerSpecHash(spec, token, tenant) },
     HostConfig: {
+      ...resourceLimits(tenant),
       Binds: [`${n.vol}:${WORKDIR}`],
       NetworkMode: n.net,
       RestartPolicy: { Name: spec.restartPolicy === "no" ? "" : spec.restartPolicy },
@@ -235,13 +238,13 @@ function buildDind(row: RunnerRow, tenant: Tenant, i: number): CreateContainerBo
     Image: dindImage(),
     // sem TLS: o daemon só é alcançável pela rede privada desta instância
     Env: ["DOCKER_TLS_CERTDIR="],
+    Cmd: ["--init", "--log-driver=json-file", "--log-opt=max-size=20m", "--log-opt=max-file=3"],
     Labels: { ...baseLabels(row, i, "dind"), [L.spec]: dindSpecHash(tenant) },
     HostConfig: {
       Privileged: true,
       Binds: [`${n.vol}:${WORKDIR}`],
       NetworkMode: n.net,
-      Memory: tenant.instanceMemoryMb * 1024 * 1024,
-      NanoCpus: Math.round(tenant.instanceCpus * 1e9),
+      ...resourceLimits(tenant),
       RestartPolicy: { Name: "unless-stopped" },
     },
     NetworkingConfig: { EndpointsConfig: { [n.net]: { Aliases: ["dind"] } } },
@@ -273,9 +276,14 @@ async function foundOf(runnerId: string): Promise<Map<number, Found>> {
 /** Recria um container preservando o antigo (renomeado) até o novo existir; faz rollback se falhar. */
 async function replaceContainer(old: ContainerSummary, name: string, body: CreateContainerBody, graceful: boolean) {
   const wasActive = isActive(toContainerState(old.State));
-  if (graceful) await stopGracefully(old.Id, toContainerState(old.State));
-  else if (toContainerState(old.State) === "paused") await docker.unpause(old.Id);
-  await docker.rename(old.Id, `${name}-old-${Date.now()}`);
+  // Nunca deixe dois daemons/containers ativos com os mesmos recursos e nomes.
+  await stopGracefully(old.Id, toContainerState(old.State), graceful ? 30 : 10);
+  try {
+    await docker.rename(old.Id, `${name}-old-${Date.now()}`);
+  } catch (err) {
+    if (wasActive) await docker.start(old.Id).catch(() => {});
+    throw err;
+  }
   try {
     const { Id } = await docker.create(name, body);
     if (wasActive) await docker.start(Id);
@@ -306,26 +314,39 @@ async function ensureInstance(
   await docker.ensureNetwork(n.net, labels);
   await docker.ensureVolume(n.vol, labels);
 
-  // 1) daemon Docker da instância
-  if (spec.docker === "dind") {
-    const body = buildDind(row, tenant, i);
-    if (!found.dind) {
-      const { Id } = await docker.create(n.dind, body);
-      if (startNew) await docker.start(Id);
-    } else if (found.dind.Labels[L.spec] !== body.Labels[L.spec]) {
-      await replaceContainer(found.dind, n.dind, body, false);
+  // Para o runner antes de trocar o daemon que seus jobs poderiam estar usando.
+  const existingRunner = found.runner;
+  const runnerActive = existingRunner && isActive(toContainerState(existingRunner.State));
+  const changingDind =
+    spec.docker === "dind" ? !found.dind || found.dind.Labels[L.spec] !== dindSpecHash(tenant) : Boolean(found.dind);
+  if (changingDind && runnerActive && existingRunner)
+    await stopGracefully(existingRunner.Id, toContainerState(existingRunner.State));
+  try {
+    // 1) daemon Docker da instância
+    if (spec.docker === "dind") {
+      const body = buildDind(row, tenant, i);
+      if (!found.dind) {
+        const { Id } = await docker.create(n.dind, body);
+        if (startNew || runnerActive) await docker.start(Id);
+      } else if (found.dind.Labels[L.spec] !== body.Labels[L.spec]) {
+        await replaceContainer(found.dind, n.dind, body, false);
+        if (runnerActive && !isActive(toContainerState(found.dind.State))) await docker.start(n.dind);
+      }
+    } else if (found.dind) {
+      await docker.remove(found.dind.Id);
     }
-  } else if (found.dind) {
-    await docker.remove(found.dind.Id);
-  }
 
-  // 2) o runner
-  const body = buildRunner(row, spec, token, i);
-  if (!found.runner) {
-    const { Id } = await docker.create(n.runner, body);
-    if (startNew) await docker.start(Id);
-  } else if (found.runner.Labels[L.spec] !== body.Labels[L.spec]) {
-    await replaceContainer(found.runner, n.runner, body, true);
+    // 2) o runner
+    const body = buildRunner(row, spec, token, tenant, i);
+    if (!found.runner) {
+      const { Id } = await docker.create(n.runner, body);
+      if (startNew) await docker.start(Id);
+    } else if (found.runner.Labels[L.spec] !== body.Labels[L.spec]) {
+      await replaceContainer(found.runner, n.runner, body, true);
+    } else if (changingDind && runnerActive) await docker.start(found.runner.Id);
+  } catch (err) {
+    if (changingDind && runnerActive && existingRunner) await docker.start(existingRunner.Id).catch(() => {});
+    throw err;
   }
 }
 
@@ -339,6 +360,34 @@ async function removeInstanceResources(runnerId: string, i: number, found?: Foun
   // rede/volume órfãos não devem impedir a exclusão do runner
   await docker.removeNetwork(n.net).catch(() => {});
   await docker.removeVolume(n.vol).catch(() => {});
+}
+
+/** Validação de manutenção: checa atividade fresca antes de remover/recriar slots ativos. */
+async function assertIdleForChanges(previous: RunnerRow, next: RunnerRow, token: string, tenant: Tenant) {
+  const found = await foundOf(previous.id);
+  const affected = [...found].filter(
+    ([i, f]) =>
+      f.runner &&
+      isActive(toContainerState(f.runner.State)) &&
+      (i > next.scale ||
+        f.runner.Labels[L.spec] !== runnerSpecHash(next.config, token, tenant) ||
+        (next.config.docker === "dind" ? !f.dind || f.dind.Labels[L.spec] !== dindSpecHash(tenant) : Boolean(f.dind))),
+  );
+  if (!affected.length) return;
+  let status: Map<string, GithubRunner>;
+  try {
+    status = await listGithubRunners(githubTarget(previous.config), decryptSecret(previous.token_enc), true);
+  } catch {
+    throw new HttpError(
+      409,
+      "Não foi possível confirmar a atividade dos runners. Aguarde ou drene-os antes de alterar.",
+    );
+  }
+  if (affected.some(([i]) => status.get(githubName(previous.config, i))?.busy))
+    throw new HttpError(
+      409,
+      "Há um job em execução em uma instância que seria recriada/removida. Aguarde sua conclusão.",
+    );
 }
 
 /** Leva o Docker ao estado do banco: cria o que falta, recria o que mudou, remove o que sobra. */
@@ -483,6 +532,10 @@ async function assertQuota(tenantId: string, tenant: Tenant, opts: { newRunner: 
 }
 
 export async function createRunner(tenantId: string, userId: string | null, config: RunnerConfig): Promise<RunnerView> {
+  return withCapacityLock(() => createRunnerLocked(tenantId, userId, config));
+}
+
+async function createRunnerLocked(tenantId: string, userId: string | null, config: RunnerConfig): Promise<RunnerView> {
   if (!config.accessToken) throw new HttpError(422, "Informe o token de acesso (PAT)", { accessToken: "Obrigatório" });
   const tenant = await getTenant(tenantId);
   const spec = toSpec(config);
@@ -492,6 +545,7 @@ export async function createRunner(tenantId: string, userId: string | null, conf
   const [dup] = await sql`select 1 from runners where tenant_id = ${tenantId} and name = ${config.name}`;
   if (dup) throw new HttpError(409, `Já existe um runner chamado "${config.name}"`, { name: "Nome já usado" });
   await assertQuota(tenantId, tenant, { newRunner: true, instancesDelta: config.scale });
+  await assertRunnerCapacity({ ...tenant, scale: config.scale, docker: spec.docker });
 
   let row: RunnerRow;
   try {
@@ -520,6 +574,10 @@ export async function createRunner(tenantId: string, userId: string | null, conf
  * Config ou token mudou: recria as instâncias uma a uma (rolling).
  */
 export async function updateRunner(tenantId: string, name: string, config: RunnerConfig): Promise<RunnerView> {
+  return withCapacityLock(() => updateRunnerLocked(tenantId, name, config));
+}
+
+async function updateRunnerLocked(tenantId: string, name: string, config: RunnerConfig): Promise<RunnerView> {
   if (config.name !== name) throw new HttpError(422, "O nome não pode ser alterado; crie um novo runner.");
   const row = await requireRow(tenantId, name);
   const tenant = await getTenant(tenantId);
@@ -527,6 +585,7 @@ export async function updateRunner(tenantId: string, name: string, config: Runne
   const token = config.accessToken || decryptSecret(row.token_enc);
   const spec = toSpec(config);
   await assertQuota(tenantId, tenant, { newRunner: false, instancesDelta: config.scale - row.scale });
+  await assertRunnerCapacity({ ...tenant, scale: config.scale, docker: spec.docker }, row.id);
 
   const sql = db();
   const next: RunnerRow = {
@@ -535,24 +594,53 @@ export async function updateRunner(tenantId: string, name: string, config: Runne
     scale: config.scale,
     token_enc: config.accessToken ? encryptSecret(config.accessToken) : row.token_enc,
   };
+  await assertIdleForChanges(row, next, token, tenant);
   await sql`update runners set config = ${sql.json(spec)}, scale = ${next.scale}, token_enc = ${next.token_enc}
             where id = ${row.id}`;
 
-  await withLock(row.id, async () => {
-    const found = await foundOf(row.id);
-    const groupActive = [...found.values()].some((f) => f.runner && isActive(toContainerState(f.runner.State)));
-    await sync(next, token, tenant, groupActive);
-  });
+  try {
+    await withLock(row.id, async () => {
+      const found = await foundOf(row.id);
+      const groupActive = [...found.values()].some((f) => f.runner && isActive(toContainerState(f.runner.State)));
+      await sync(next, token, tenant, groupActive);
+    });
+  } catch (err) {
+    // Se a redução não terminou, mantenha a reserva antiga; os containers
+    // anteriores podem ainda existir. A próxima reconciliação pode tentar novamente.
+    const oldCount = row.scale * (row.config.docker === "none" ? 1 : 2);
+    const newCount = next.scale * (next.config.docker === "none" ? 1 : 2);
+    if (newCount < oldCount)
+      await sql`update runners set config = ${sql.json(row.config)}, scale = ${row.scale}, token_enc = ${row.token_enc} where id = ${row.id}`;
+    throw err;
+  }
   return getRunner(tenantId, name);
 }
 
 /** Aplica a ação só nas instâncias em que ela faz sentido; as demais são ignoradas. */
 export async function runnerAction(tenantId: string, name: string, action: RunnerAction): Promise<RunnerView> {
+  // Parar/pausar não reserva capacidade e deve continuar possível durante uma criação longa.
+  if (action !== "start") return runnerActionLocked(tenantId, name, action);
+  return withCapacityLock(() => runnerActionLocked(tenantId, name, action));
+}
+
+async function runnerActionLocked(tenantId: string, name: string, action: RunnerAction): Promise<RunnerView> {
   const row = await requireRow(tenantId, name);
   await withLock(row.id, async () => {
     if (action === "start") {
+      // Verifica também RAM disponível para os containers que sairão de parados/ausentes.
+      const tenant = await getTenant(tenantId);
+      const before = await foundOf(row.id);
+      let starting = 0;
+      for (let i = 1; i <= row.scale; i++) {
+        const slot = before.get(i);
+        if (!slot?.runner || !isActive(toContainerState(slot.runner.State))) starting++;
+        if (row.config.docker === "dind" && (!slot?.dind || !isActive(toContainerState(slot.dind.State)))) starting++;
+      }
+      await assertStartCapacity(starting * tenant.instanceMemoryMb);
       // reconcilia primeiro: recria instâncias ausentes/desatualizadas (ex.: removidas por fora)
-      await sync(row, decryptSecret(row.token_enc), await getTenant(tenantId), true);
+      const token = decryptSecret(row.token_enc);
+      await assertIdleForChanges(row, row, token, tenant);
+      await sync(row, token, tenant, true);
     }
     const found = await foundOf(row.id);
     await all([...found], async ([, f]) => {
@@ -591,6 +679,10 @@ export async function runnerAction(tenantId: string, name: string, action: Runne
 }
 
 export async function deleteRunner(tenantId: string, name: string): Promise<void> {
+  return withCapacityLock(() => deleteRunnerLocked(tenantId, name));
+}
+
+async function deleteRunnerLocked(tenantId: string, name: string): Promise<void> {
   const row = await requireRow(tenantId, name);
   await withLock(row.id, () => destroyResources(row.id));
   await db()`delete from runners where id = ${row.id}`;
@@ -681,6 +773,10 @@ export async function listLegacy(): Promise<LegacyView[]> {
  * registra no banco e recria tudo no novo modelo (DinD). Os antigos só são removidos se o novo subir.
  */
 export async function adoptLegacy(name: string, tenantId: string, userId: string | null): Promise<RunnerView> {
+  return withCapacityLock(() => adoptLegacyLocked(name, tenantId, userId));
+}
+
+async function adoptLegacyLocked(name: string, tenantId: string, userId: string | null): Promise<RunnerView> {
   const group = (await loadLegacy()).find((g) => g.name === name);
   if (!group) throw new HttpError(404, "Runner legado não encontrado");
 
@@ -699,6 +795,7 @@ export async function adoptLegacy(name: string, tenantId: string, userId: string
   const cfg = parsed.data;
   const spec = toSpec(cfg);
   await assertQuota(tenantId, tenant, { newRunner: true, instancesDelta: cfg.scale });
+  await assertRunnerCapacity({ ...tenant, scale: cfg.scale, docker: spec.docker });
 
   const sql = db();
   let row: RunnerRow;

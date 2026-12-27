@@ -18,6 +18,7 @@ const DEFAULTS = {
   accessToken: "",
   runnerName: "",
   labels: "docker,linux,x64",
+  docker: "dind" as "dind" | "none",
   runnerGroup: "",
   ephemeral: false,
   restartPolicy: "unless-stopped" as "no" | "unless-stopped" | "always" | "on-failure",
@@ -44,6 +45,7 @@ export function RunnerForm({
           scope: runner.config.scope,
           scale: runner.config.scale,
           labels: runner.config.labels,
+          docker: runner.config.docker,
           ephemeral: runner.config.ephemeral,
           restartPolicy: runner.config.restartPolicy,
           extraEnv: runner.config.extraEnv,
@@ -198,6 +200,33 @@ export function RunnerForm({
           </Field>
         </div>
 
+        <Field
+          label="Execução de Docker"
+          hint="Use DinD só para jobs confiáveis que precisam de Docker. Sem DinD não há socket ou daemon; ainda não é isolamento para código não confiável."
+          error={fields.docker}
+        >
+          <select
+            className="input"
+            value={v.docker}
+            onChange={(e) => {
+              const docker = e.target.value as typeof v.docker;
+              setV((p) => ({
+                ...p,
+                docker,
+                labels:
+                  docker === "none"
+                    ? p.labels
+                        .split(",")
+                        .filter((label) => label.trim().toLowerCase() !== "docker")
+                        .join(",")
+                    : p.labels,
+              }));
+            }}
+          >
+            <option value="dind">Docker-in-Docker (privilegiado)</option>
+            <option value="none">Somente shell (sem daemon Docker)</option>
+          </select>
+        </Field>
         <div className="flex flex-wrap gap-6 text-sm">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={v.ephemeral} onChange={(e) => set("ephemeral", e.target.checked)} />
